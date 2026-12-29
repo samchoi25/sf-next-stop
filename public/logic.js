@@ -173,3 +173,33 @@ export function favoriteStops(favorites, stopOf, linesAt) {
     return { ...stopOf(code), whole, known: Boolean(due), lines, idle };
   });
 }
+
+/** A whole line, as a favorite. */
+export const wholeLine = (route) => `line:${route}`;
+const starredLines = (favorites) => [...favorites].filter((k) => k.startsWith('line:')).map((k) => k.slice(5));
+
+/** The few closest stops where you can board a line in one direction. */
+const boardingStops = (stops, origin, route, dir) => {
+  const here = stops.filter((s) => s.serves.includes(`${route}|${dir}`));
+  return nearby(here, origin, Infinity, 3); // some stops are only on a line's rarer trips
+};
+
+/** Every stop to ask about for the starred lines. */
+export const favoriteLineStops = (favorites, stops, origin) => [...new Set(starredLines(favorites)
+  .flatMap((route) => [1, 0].flatMap((dir) => boardingStops(stops, origin, route, dir).map((s) => s.code))))];
+
+/**
+ * Each starred line inbound then outbound, at its closest stop with something due,
+ * or the closest of all, with the line in `idle`, when nothing is.
+ */
+export function favoriteLines(favorites, stops, origin, linesAt) {
+  return starredLines(favorites).flatMap((route) => [1, 0].flatMap((dir) => {
+    const close = boardingStops(stops, origin, route, dir);
+    if (!close.length || !close.every((s) => linesAt(s.code))) return []; // one-way, or still loading
+    for (const s of close) {
+      const line = linesAt(s.code).find((l) => l.route === route && l.dir === dir);
+      if (line) return [{ ...s, lines: [line], idle: [] }];
+    }
+    return [{ ...close[0], lines: [], idle: [{ route, dir }] }];
+  }));
+}

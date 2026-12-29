@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -43,6 +43,7 @@ async function setOrigin(next) {
     return render();
   }
   pickStops();
+  if (view() === 'favorites') refreshFavorites(); // the closest stops may have changed
 }
 
 const sortedBy = () => document.querySelector('[name=sort]:checked').value;
@@ -194,13 +195,17 @@ function starButton(key, what) {
 const routeOf = (id) => routes[id] ?? { name: id, long: '', color: '444444', text: 'FFFFFF' };
 const directionOf = (line) => (line.dir === 1 ? 'Inbound' : 'Outbound');
 
+const lineStar = (route) => starButton(wholeLine(route), `the whole ${routeOf(route).name} line`);
+/** Where the line leads, its star is for the whole line. Under a stop, it's for the line there. */
+const starFor = (line, stop) => (stop.byLine ? lineStar(line.route)
+  : starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`));
 const titled = (className, title, star) => el('div', { className }, title, star);
 
 /** A starred line with nothing coming soon. */
-const idleRow = (line, stop) => el('li', {}, el('div', { className: 'line-row idle' }, routeBadge(routeOf(line.route)),
+const idleRow = (line, stop, below = []) => el('li', {}, el('div', { className: 'line-row idle' }, routeBadge(routeOf(line.route)),
   el('div', { className: 'dest' },
-    titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`)),
-    el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))));
+    titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), starFor(line, stop)),
+    el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))), ...below);
 
 function lineRow(line, now, at, below = []) {
   const stop = at.code;
@@ -231,7 +236,7 @@ function lineRow(line, now, at, below = []) {
   button.dataset.focus = key;
   const head = el('div', { className: 'line-row' }, button, badge,
     el('div', { className: 'dest' },
-      titled('dest-name', el('span', { textContent: dest }), starButton(key, `${r.name} ${direction} at ${at.name}`)),
+      titled('dest-name', el('span', { textContent: dest }), starFor(line, at)),
       el('small', {}, `${direction}, `, el('span', { className: first.live ? 'is-live' : '', textContent: first.live ? 'live' : 'scheduled' }))),
     times, el('span', { className: 'chevron' }));
   if (!row) return el('li', {}, head, ...below);
@@ -257,11 +262,12 @@ function stopRow(s, now, alerts) {
   if (view() !== 'nearby') title.onclick = () => { choose(s); goNearby(); };
   title.dataset.focus = 'name';
   if (s.byLine) { // the line comes first, with its stop underneath
-    const [line] = s.lines, own = stopAlerts(alerts, s.code).filter((a) => !a.routes.length || a.routes.includes(line.route));
-    return el('li', { className: `stop by-line${s.again ? ' again' : ''}` }, el('ul', {}, lineRow(line, now, s, [
+    const [line = s.idle[0]] = s.lines, own = stopAlerts(alerts, s.code).filter((a) => !a.routes.length || a.routes.includes(line.route));
+    const below = [
       el('p', { className: 'meta' }, title, `, ${distanceText(s.dist)}, `, map),
       ...(own.length ? [el('ul', { className: 'alerts at-stop' }, ...own.map((a) => alertItem(a)))] : []),
-    ])));
+    ];
+    return el('li', { className: `stop by-line${s.again ? ' again' : ''}` }, el('ul', {}, s.lines.length ? lineRow(line, now, s, below) : idleRow(line, s, below)));
   }
   const row = el('li', { className: 'stop' },
     titled('stop-head', el('h2', {}, title), starButton(s.code, `all of ${s.name}, stop ${s.code}`)),
@@ -553,7 +559,7 @@ $('walk').addEventListener('close', () => {
   if ($('walk').open) return; // reopened before this event arrived
   document.documentElement.classList.remove('modal-open');
   $('walk-map').replaceChildren();
-  document.querySelector(`#${view() === 'favorites' ? 'fav-stops' : 'stops'} .stop[data-code="${walkCode}"] a`)?.focus({ preventScroll: true }); // the row may have been redrawn
+  document.querySelector(`#${view()} .stop[data-code="${walkCode}"] a`)?.focus({ preventScroll: true }); // the row may have been redrawn
 });
 
 /** Redraws a list of stops, keeping keyboard focus and each open line's scroll position. */
@@ -564,7 +570,8 @@ function fillStops(box, list, now, alerts = []) {
   box.replaceChildren(...list.map((s) => {
     const row = stopRow(s, now, alerts);
     row.dataset.code = s.code;
-    row.dataset.group = s.byLine ? `${s.lines[0].route} ${s.lines[0].dir}` : '';
+    const lead = s.lines[0] ?? s.idle?.[0];
+    row.dataset.group = s.byLine ? `${lead.route} ${lead.dir}` : '';
     return row;
   }));
   for (const row of expanded.values()) if (row.list && row.scroll) row.list.scrollTop = row.scroll;
@@ -610,15 +617,17 @@ function render() {
   drawArea();
 }
 
+let placeError = '';
 function locate() {
   if (!navigator.geolocation) {
     $('where').textContent = "This browser can't share a location. Search for an address instead.";
     return;
   }
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-  $('locate').disabled = true;
-  $('locate').textContent = 'Locating…';
-  const done = () => { $('locate').disabled = false; $('locate').textContent = 'Use my location'; };
+  const buttons = [$('locate'), $('fav-locate')];
+  const label = (busy) => { for (const b of buttons) { b.disabled = busy; b.textContent = busy ? 'Locating…' : 'Use my location'; } };
+  label(true);
+  const done = () => label(false);
   watchId = navigator.geolocation.watchPosition(({ coords }) => {
     done();
     const moved = !origin || origin.label !== null || metres(origin.lat, origin.lon, coords.latitude, coords.longitude) > 25;
@@ -629,6 +638,8 @@ function locate() {
     $('where').textContent = e.code === 1
       ? 'Location is blocked. Allow it in your browser settings, or search for an address.'
       : "Couldn't find your location. Try again, or search for an address.";
+    placeError = $('where').textContent;
+    if (view() === 'favorites') renderFavorites();
   }, { enableHighAccuracy: true, timeout: 15_000, maximumAge: 15_000 });
 }
 
@@ -698,6 +709,7 @@ function suggest() {
   })();
 }
 
+$('fav-locate').addEventListener('click', () => { asked = true; locate(); });
 $('locate').addEventListener('click', () => { areaKey = ''; locate(); }); // brings the map back to you
 $('q').addEventListener('input', suggest);
 $('search').addEventListener('submit', async (e) => {
@@ -757,7 +769,7 @@ function renderLines() {
         const a = el('a', { href: `#line/${encodeURIComponent(l.id)}` }, routeBadge(routes[l.id]),
           el('span', {}, el('span', { className: 'long-name', textContent: lineName(l.long) }), l.running ? '' : el('small', { textContent: 'Not running right now' })));
         a.dataset.focus = l.id;
-        return el('li', {}, a);
+        return el('li', {}, a, lineStar(l.id));
       })),
     ]) : [note(linesError || 'Loading lines…')]));
   } else {
@@ -765,7 +777,7 @@ function renderLines() {
     back.dataset.focus = 'back';
     const r = routes[route], d = lineData?.route === route ? lineData.directions : null;
     const parts = [back];
-    if (r) parts.push(el('div', { className: 'line-title' }, routeBadge(r), el('h2', { textContent: lineName(r.long) })));
+    if (r) parts.push(el('div', { className: 'line-title' }, routeBadge(r), el('h2', { textContent: lineName(r.long) }), lineStar(route)));
     if (!d) parts.push(note(linesError || 'Loading stops…'));
     else {
       const shown = d.find((x) => x.dir === lineDir) ?? d[0], now = Date.now() + clockSkew;
@@ -829,13 +841,16 @@ function renderAlerts() {
 // The Favorites tab: "#favorites".
 let favBoard = null, favError = '', favRequest = 0;
 
+const hasLineFavorites = () => [...favorites].some((k) => k.startsWith('line:'));
+
 async function refreshFavorites() {
   const mine = ++favRequest;
   try {
     await loaded;
     const known = new Set(all.map((s) => s.code));
-    const codes = [...new Set([...favorites].map((k) => k.split('|')[0]))].filter((c) => known.has(c));
-    const data = await fetchBoard(codes);
+    const codes = new Set([...favorites].map((k) => k.split('|')[0]).filter((c) => known.has(c)));
+    if (origin) favoriteLineStops(favorites, all, origin).forEach((c) => codes.add(c));
+    const data = await fetchBoard([...codes]);
     if (mine !== favRequest) return;
     favBoard = data;
     clockSkew = data.now - Date.now();
@@ -852,16 +867,25 @@ async function refreshFavorites() {
 function renderFavorites() {
   if (view() !== 'favorites') return;
   const now = Date.now() + clockSkew, byCode = new Map(all.map((s) => [s.code, s]));
-  const list = favoriteStops(favorites, (c) => byCode.get(c), (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now))
+  const linesAt = (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now);
+  const list = favoriteStops(favorites, (c) => byCode.get(c), linesAt)
     .map((s) => ({ ...s, dist: origin ? metres(origin.lat, origin.lon, s.lat, s.lon) : null }));
-  const status = !favorites.size ? 'No favorites yet. Under Nearby, tap the star next to a stop to save all of it, or next to a line to save just that line at that stop. Favorites are saved in this browser.'
+  const lead = (s) => (s.lines[0] ?? s.idle[0]).route;
+  const lines = (origin ? favoriteLines(favorites, all, origin, linesAt) : []).map((s, i, a) => ({ ...s, byLine: true, again: i > 0 && lead(a[i - 1]) === lead(s) }));
+  const status = !favorites.size ? 'No favorites yet. Star a line under Lines to see it at the closest stop to you. Under Nearby, star a stop to save all of it, or a line there to save it at that stop. Favorites are saved in this browser.'
     : favError || (!favBoard ? 'Loading departures…' : favBoard.livePending ? 'Showing scheduled times while live predictions load…'
       : !favBoard.live ? 'Live predictions are unavailable right now, so these are scheduled times.' : '');
   if ($('fav-status').textContent !== status) $('fav-status').textContent = status;
   $('fav-status').hidden = !status;
-  const shown = new Set(list.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
-  const wide = wideAlerts(favBoard?.alerts ?? [], new Set(list.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
+  const starred = hasLineFavorites();
+  $('fav-lines-title').hidden = !starred;
+  $('fav-stops-title').hidden = !starred || !list.length;
+  $('fav-place').hidden = !starred || Boolean(origin);
+  $('fav-where').textContent = placeError || 'To show the closest stop on your starred lines, share your location.';
+  const both = [...lines, ...list], shown = new Set(both.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
+  const wide = wideAlerts(favBoard?.alerts ?? [], new Set(both.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
   $('fav-alerts').replaceChildren(...alertPanel(wide, renderFavorites));
+  fillStops($('fav-lines'), lines, now, favBoard?.alerts);
   fillStops($('fav-stops'), list, now, favBoard?.alerts);
 }
 
@@ -881,7 +905,8 @@ function showView() {
     if (on) $(`tab-${name}`).setAttribute('aria-current', 'page'); else $(`tab-${name}`).removeAttribute('aria-current');
   }
   renderView();
-  if (view() === 'nearby' && !asked) { asked = true; locate(); } // the other tabs never ask for a location
+  // Only what depends on where you are asks for a location.
+  if (!asked && (view() === 'nearby' || (view() === 'favorites' && hasLineFavorites()))) { asked = true; locate(); }
   scrollTo(0, 0);
   refresh();
 }

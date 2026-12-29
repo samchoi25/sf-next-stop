@@ -27,8 +27,8 @@ nav a[aria-current] { color: var(--ink); font-weight: 700; border-color: var(--a
 h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; }
 #where { color: var(--soft); }
 .find { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
-#locate { min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: .5rem; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
-#locate:disabled { opacity: .65; cursor: default; }
+#locate, #fav-locate { min-height: 2.75rem; padding: 0 1rem; border: 0; border-radius: .5rem; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+#locate:disabled, #fav-locate:disabled { opacity: .65; cursor: default; }
 #search { position: relative; flex: 1 1 14rem; }
 #q { width: 100%; min-height: 2.75rem; padding: 0 .8rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--field); }
 #q::placeholder { color: var(--soft); opacity: 1; }
@@ -185,6 +185,14 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 .meta a { white-space: nowrap; }
 
 @media (max-width: 26rem) { .controls { column-gap: .25rem; } .sort { gap: .6rem; } .sort span, .controls select { font-size: .9375rem; } }
+
+#lines .grid li { display: flex; align-items: center; }
+#lines .grid a { flex: 0 1 auto; min-width: 0; }
+#lines .grid .star, .line-title .star { margin: 0; }
+.line-title .star { margin-left: -.5rem; }
+#favorites h2[id] { margin: 1.4rem 0 .1rem; font-size: 1.375rem; line-height: 1.25; }
+#fav-place { padding: .5rem 0 1rem; }
+#fav-place p { margin-bottom: .75rem; color: var(--soft); }
 
 footer { padding: 1.5rem 0 2.5rem; color: var(--soft); font-size: .875rem; }
 footer details { margin-top: .5rem; }

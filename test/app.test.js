@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } f
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, favoriteStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, favoriteStops, favoriteLines, favoriteLineStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -277,4 +277,16 @@ test('zooming keeps the point under the fingers still, within limits', () => {
   assert.equal(z.y + 0.75 * z.h, v.y + 0.75 * v.h);
   assert.equal(zoomView(v, 100, 0.5, 0.5, 50, 400).w, 50);
   assert.deepEqual(zoomView(v, 0.1, 0.5, 0.5, 50, 400), v);
+});
+
+test('starred lines: inbound and outbound, each at its closest stop with something due', () => {
+  const me = { lat: 37.76, lon: -122.42 }, at = (code, n, ...serves) => ({ code, lat: me.lat + n * 1e-3, lon: me.lon, serves });
+  const stops = [at('far', 9, '14|1', '14|0'), at('in', 2, '14|1'), at('rare', 1, '14|1'), at('out', 3, '14|0', '1|0'), at('x', 0, '9|1')];
+  const due = { far: [{ route: '14', dir: 1 }, { route: '14', dir: 0 }], in: [{ route: '14', dir: 1 }], rare: [], out: [{ route: '14', dir: 0 }], x: [] };
+  const show = (favs, look = (c) => due[c]) => favoriteLines(favs, stops, me, look).map((s) => `${s.code} ${s.lines.length ? 'due' : 'idle'} ${(s.lines[0] ?? s.idle[0]).dir}`);
+  assert.deepEqual(show(['line:14', 'in|14|1']), ['in due 1', 'out due 0'], 'skips a closer stop only rarer trips use');
+  assert.deepEqual(show(['line:1']), ['out idle 0'], 'a one-way line has one entry');
+  assert.deepEqual(show(['line:14'], () => undefined), [], 'waits for times');
+  assert.deepEqual(favoriteLineStops(['line:14'], stops, me), ['rare', 'in', 'far', 'out']);
+  assert.deepEqual(favoriteStops(['line:14'], () => undefined, () => []), [], 'not mistaken for a stop');
 });
