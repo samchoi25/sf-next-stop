@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, byDirection, lineKey, favoriteStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -9,7 +9,8 @@ const store = {
 
 let all = [], routes = {}, mapsKey = '', mapFrame = null;
 let origin = null;       // { lat, lon, label } ; label is null for GPS
-let near = [];
+let near = [];           // the stops we ask about
+let mapped = [];         // the ones in the list, marked on the close-up map
 let board = null;        // last arrivals response
 let clockSkew = 0;       // server clock minus ours
 let error = '';
@@ -30,7 +31,7 @@ async function loadStops() {
   mapsKey = d.mapsKey;
   mapFrame = d.mapFrame;
   $('map-show').hidden = !mapFrame;
-  all = d.stops.map(([code, name, lat, lon]) => ({ code, name, lat, lon }));
+  all = d.stops.map(([code, name, lat, lon, serves]) => ({ code, name, lat, lon, serves: (serves ?? []).map((i) => d.lines[i]) }));
 }
 
 async function setOrigin(next) {
@@ -44,12 +45,33 @@ async function setOrigin(next) {
   pickStops();
 }
 
+const sortedBy = () => document.querySelector('[name=sort]:checked').value;
+const onlyClosest = () => sortedBy() === 'distance' && $('closest').checked;
+
 function pickStops() {
   if (!origin || !all.length) return;
   const codes = near.map((s) => s.code).join();
-  near = nearby(all, origin, Number($('radius').value));
+  near = (sortedBy() === 'line' || onlyClosest() ? stopsForLines : nearby)(all, origin, Number($('radius').value));
   render();
   if (near.map((s) => s.code).join() !== codes || !board) refresh();
+}
+
+const PER_REQUEST = 40; // the server's limit
+/** Departures and alerts for any number of stops, as one answer. */
+async function fetchBoard(codes) {
+  const parts = [];
+  for (let i = 0; i < codes.length; i += PER_REQUEST) parts.push(codes.slice(i, i + PER_REQUEST));
+  const boards = await Promise.all(parts.map(async (part) => {
+    const res = await fetch(`/api/arrivals?stops=${part.join()}`);
+    if (!res.ok) throw new Error(res.status);
+    return res.json();
+  }));
+  const alerts = new Map();
+  for (const a of boards.flatMap((b) => b.alerts)) alerts.set(a.id, { ...a, stops: [...(alerts.get(a.id)?.stops ?? []), ...a.stops] });
+  return {
+    now: boards[0]?.now ?? Date.now() + clockSkew, stops: Object.assign({}, ...boards.map((b) => b.stops)), alerts: [...alerts.values()],
+    live: boards.every((b) => b.live), livePending: boards.some((b) => b.livePending),
+  };
 }
 
 async function refresh() {
@@ -57,9 +79,7 @@ async function refresh() {
   if (!near.length) return;
   const mine = ++request;
   try {
-    const res = await fetch(`/api/arrivals?stops=${near.map((s) => s.code).join()}`);
-    if (!res.ok) throw new Error(res.status);
-    const data = await res.json();
+    const data = await fetchBoard(near.map((s) => s.code));
     if (mine !== request) return; // a newer request has taken over
     board = data;
     for (const row of expanded.values()) row.stale = true; // their times moved too
@@ -174,13 +194,15 @@ function starButton(key, what) {
 const routeOf = (id) => routes[id] ?? { name: id, long: '', color: '444444', text: 'FFFFFF' };
 const directionOf = (line) => (line.dir === 1 ? 'Inbound' : 'Outbound');
 
-/** A starred line with nothing coming soon. */
-const idleRow = (line, stop) => el('li', { className: 'line-row' },
-  el('div', { className: 'line idle' }, routeBadge(routeOf(line.route)),
-    el('div', { className: 'dest' }, lineName(routeOf(line.route).long), el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))),
-  starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`));
+const titled = (className, title, star) => el('div', { className }, title, star);
 
-function lineRow(line, now, at) {
+/** A starred line with nothing coming soon. */
+const idleRow = (line, stop) => el('li', {}, el('div', { className: 'line-row idle' }, routeBadge(routeOf(line.route)),
+  el('div', { className: 'dest' },
+    titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`)),
+    el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))));
+
+function lineRow(line, now, at, below = []) {
   const stop = at.code;
   const r = routeOf(line.route);
   const mins = (t) => Math.max(0, Math.floor((t - now) / 60_000));
@@ -196,21 +218,25 @@ function lineRow(line, now, at) {
 
   const direction = directionOf(line);
   const key = lineKey(stop, line), row = expanded.get(key);
+  const dest = first.dest || r.long;
+  // The button covers the whole row; the star sits above it, since a button can't hold another.
   const button = el('button', { type: 'button', className: 'line', onclick: () => {
     if (expanded.delete(key)) return renderView();
     expanded.set(key, {});
     loadAhead(key, stop, line);
     renderView();
-  } }, badge,
-    el('div', { className: 'dest' }, first.dest || r.long,
-      el('small', {}, `${direction}, `, el('span', { className: first.live ? 'is-live' : '', textContent: first.live ? 'live' : 'scheduled' }))),
-    times);
+  } });
+  button.setAttribute('aria-label', `Stops ahead on the ${r.name} to ${dest}`);
   button.setAttribute('aria-expanded', String(Boolean(row)));
   button.dataset.focus = key;
-  const head = el('div', { className: 'line-row' }, button, starButton(key, `${r.name} ${direction} at ${at.name}`));
-  if (!row) return el('li', {}, head);
+  const head = el('div', { className: 'line-row' }, button, badge,
+    el('div', { className: 'dest' },
+      titled('dest-name', el('span', { textContent: dest }), starButton(key, `${r.name} ${direction} at ${at.name}`)),
+      el('small', {}, `${direction}, `, el('span', { className: first.live ? 'is-live' : '', textContent: first.live ? 'live' : 'scheduled' }))),
+    times, el('span', { className: 'chevron' }));
+  if (!row) return el('li', {}, head, ...below);
   if (row.stale || row.vehicle !== vehicleId(first)) loadAhead(key, stop, line);
-  return el('li', {}, head, aheadList(row, now));
+  return el('li', {}, head, ...below, aheadList(row, now));
 }
 
 function stopRow(s, now, alerts) {
@@ -230,10 +256,17 @@ function stopRow(s, now, alerts) {
   const title = el('button', { type: 'button', textContent: s.name, title: view() === 'nearby' ? 'Show on the map' : 'Show departures near here' });
   if (view() !== 'nearby') title.onclick = () => { choose(s); goNearby(); };
   title.dataset.focus = 'name';
+  if (s.byLine) { // the line comes first, with its stop underneath
+    const [line] = s.lines, own = stopAlerts(alerts, s.code).filter((a) => !a.routes.length || a.routes.includes(line.route));
+    return el('li', { className: `stop by-line${s.again ? ' again' : ''}` }, el('ul', {}, lineRow(line, now, s, [
+      el('p', { className: 'meta' }, title, `, ${distanceText(s.dist)}, `, map),
+      ...(own.length ? [el('ul', { className: 'alerts at-stop' }, ...own.map((a) => alertItem(a)))] : []),
+    ])));
+  }
   const row = el('li', { className: 'stop' },
-    el('div', { className: 'stop-head' }, el('h2', {}, title), starButton(s.code, `all of ${s.name}, stop ${s.code}`)),
+    titled('stop-head', el('h2', {}, title), starButton(s.code, `all of ${s.name}, stop ${s.code}`)),
     el('p', { className: 'meta' }, ...(placed ? [`${distanceText(s.dist)}, `, map, `, stop ${s.code}`] : [`Stop ${s.code}`])));
-  const mine = s.whole === false ? new Set([...s.lines, ...s.idle].map((l) => l.route)) : null; // only some lines are starred
+  const mine = s.whole === false ? new Set([...s.lines, ...s.idle].map((l) => l.route)) : null; // only some of its lines are listed
   const notices = stopAlerts(alerts, s.code).filter((a) => !mine || !a.routes.length || a.routes.some((x) => mine.has(x)));
   if (notices.length) row.append(el('ul', { className: 'alerts at-stop' }, ...notices.map((a) => alertItem(a))));
   if (s.lines.length || s.idle?.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l) => lineRow(l, now, s)), ...(s.idle ?? []).map((l) => idleRow(l, s))));
@@ -263,7 +296,7 @@ function drawArea() {
     d.style.top = `${((p.y - crop.y) / crop.h) * 100}%`;
     return d;
   };
-  $('area-dots').replaceChildren(...near.map((s) => {
+  $('area-dots').replaceChildren(...mapped.map((s) => {
     const d = dot(s, '');
     d.dataset.code = s.code;
     return d;
@@ -272,21 +305,21 @@ function drawArea() {
 }
 
 function markStop() {
-  const stop = near.find((s) => s.code === (pointed ?? chosen));
+  const stop = mapped.find((s) => s.code === (pointed ?? chosen));
   for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
   $('area-name').hidden = !stop;
   $('area-name').textContent = stop?.name ?? '';
   for (const row of $('stops').querySelectorAll('.stop')) {
     const on = row.dataset.code === chosen;
     row.classList.toggle('chosen', on);
-    row.querySelector('h2 button').setAttribute('aria-pressed', String(on));
+    row.querySelector('[data-focus=name]').setAttribute('aria-pressed', String(on));
   }
 }
 
 $('stops').addEventListener('click', (e) => {
   const code = e.target.closest('.stop')?.dataset.code;
   if (!code) return;
-  chosen = chosen === code && e.target.closest('h2') ? null : code; // tap the name again to clear it
+  chosen = chosen === code && e.target.closest('[data-focus=name]') ? null : code; // tap the name again to clear it
   pointed = null;
   markStop();
 });
@@ -298,7 +331,7 @@ $('stops').addEventListener('pointerover', (e) => {
 $('stops').addEventListener('pointerleave', () => { pointed = null; markStop(); });
 $('area-map').addEventListener('click', (e) => {
   const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
-  const [hit] = near.map((s) => {
+  const [hit] = mapped.map((s) => {
     const p = onMap(mapFrame, s);
     return { s, d: Math.hypot((p.x - crop.x) * scale - (e.clientX - r.left), (p.y - crop.y) * scale - (e.clientY - r.top)) };
   }).sort((a, b) => a.d - b.d);
@@ -376,19 +409,16 @@ $('walk').addEventListener('close', () => {
 });
 
 /** Redraws a list of stops, keeping keyboard focus and each open line's scroll position. */
-function fillStops(box, groups, now, alerts = []) {
+function fillStops(box, list, now, alerts = []) {
   for (const row of expanded.values()) if (row.list?.isConnected) row.scroll = row.list.scrollTop;
   const held = box.contains(document.activeElement) ? document.activeElement.closest('[data-focus]') : null, heldKey = held?.dataset.focus;
   const { code, group } = held?.closest('.stop')?.dataset ?? {};
-  box.replaceChildren(...groups.flatMap(([title, list]) => [
-    ...(title ? [el('li', { className: 'group' }, el('h2', { textContent: title }))] : []),
-    ...list.map((s) => {
-      const row = stopRow(s, now, alerts);
-      row.dataset.code = s.code;
-      row.dataset.group = title;
-      return row;
-    }),
-  ]));
+  box.replaceChildren(...list.map((s) => {
+    const row = stopRow(s, now, alerts);
+    row.dataset.code = s.code;
+    row.dataset.group = s.byLine ? `${s.lines[0].route} ${s.lines[0].dir}` : '';
+    return row;
+  }));
   for (const row of expanded.values()) if (row.list && row.scroll) row.list.scrollTop = row.scroll;
   if (!code) return;
   const row = box.querySelector(`.stop[data-code="${code}"][data-group="${group}"]`);
@@ -399,12 +429,15 @@ function render() {
   $('controls').hidden = !origin;
   if (origin) $('where').textContent = `Near ${origin.label ?? 'you'}`;
   const now = Date.now() + clockSkew;
-  const by = document.querySelector('[name=sort]:checked').value;
+  const by = sortedBy();
   const rows = near.map((s) => ({
     ...s, known: Boolean(board?.stops[s.code]), lines: upcoming(board?.stops[s.code], now),
   }));
-  // Directions are only known once there are departures.
-  const groups = by === 'direction' && board ? byDirection(rows) : [['', sortStops(rows, by === 'direction' ? 'distance' : by)]];
+  $('closest-row').hidden = !origin || by !== 'distance';
+  const list = onlyClosest() ? closestStops(rows).map((s) => ({ ...s, whole: false, idle: [] }))
+    : by !== 'line' ? sortStops(rows, by)
+    : closestByLine(rows, (id) => routeOf(id).name).map((s, i, a) => ({ ...s, byLine: true, again: a[i - 1]?.lines[0].route === s.lines[0].route }));
+  mapped = by === 'line' || onlyClosest() ? near.filter((s) => list.some((x) => x.code === s.code)) : near;
 
   let status = error;
   if (!status && origin && all.length) {
@@ -415,16 +448,17 @@ function render() {
     } else if (!board) status = 'Loading departures…';
     else if (board.livePending) status = 'Showing scheduled times while live predictions load…';
     else if (!board.live) status = 'Live predictions are unavailable right now, so these are scheduled times.';
+    else if (!list.length) status = 'Nothing due nearby in the next 90 minutes.';
   }
   if ($('status').textContent !== status) $('status').textContent = status;
 
-  const shownCodes = new Set(near.map((s) => s.code));
+  const shownCodes = new Set(mapped.map((s) => s.code));
   const general = near.length ? wideAlerts(board?.alerts ?? [], shownCodes) : [];
   const heldAlerts = $('near-alerts').contains(document.activeElement);
   $('near-alerts').replaceChildren(...alertPanel(general, render));
   if (heldAlerts) $('near-alerts').querySelector('button')?.focus({ preventScroll: true });
 
-  fillStops($('stops'), groups, now, board?.alerts);
+  fillStops($('stops'), list, now, board?.alerts);
   drawArea();
 }
 
@@ -536,10 +570,12 @@ document.addEventListener('click', (e) => { if (!$('search').contains(e.target))
 
 const savedSort = store.get('sort'), savedRadius = store.get('radius');
 for (const r of document.querySelectorAll('[name=sort]')) {
-  if (r.value === savedSort) r.checked = true;
-  r.addEventListener('change', () => { store.set('sort', r.value); render(); });
+  if (r.value === (savedSort === 'direction' ? 'line' : savedSort)) r.checked = true;
+  r.addEventListener('change', () => { store.set('sort', r.value); if (origin) pickStops(); });
 }
 if ([...$('radius').options].some((o) => o.value === savedRadius)) $('radius').value = savedRadius;
+$('closest').checked = store.get('closest') !== 'off';
+$('closest').addEventListener('change', () => { store.set('closest', $('closest').checked ? 'on' : 'off'); pickStops(); });
 $('radius').addEventListener('change', () => { store.set('radius', $('radius').value); pickStops(); });
 
 // The Lines tab: "#lines" lists every line, "#line/14R" shows one.
@@ -643,7 +679,6 @@ function renderAlerts() {
 }
 
 // The Favorites tab: "#favorites".
-const PER_REQUEST = 40; // the server's limit
 let favBoard = null, favError = '', favRequest = 0;
 
 async function refreshFavorites() {
@@ -652,20 +687,10 @@ async function refreshFavorites() {
     await loaded;
     const known = new Set(all.map((s) => s.code));
     const codes = [...new Set([...favorites].map((k) => k.split('|')[0]))].filter((c) => known.has(c));
-    const parts = [];
-    for (let i = 0; i < codes.length; i += PER_REQUEST) parts.push(codes.slice(i, i + PER_REQUEST));
-    const boards = await Promise.all(parts.map(async (part) => {
-      const res = await fetch(`/api/arrivals?stops=${part.join()}`);
-      if (!res.ok) throw new Error(res.status);
-      return res.json();
-    }));
+    const data = await fetchBoard(codes);
     if (mine !== favRequest) return;
-    favBoard = {
-      stops: Object.assign({}, ...boards.map((b) => b.stops)),
-      alerts: [...new Map(boards.flatMap((b) => b.alerts).map((a) => [a.id, { ...a, stops: boards.flatMap((b) => b.alerts.find((x) => x.id === a.id)?.stops ?? []) }])).values()],
-      live: boards.every((b) => b.live), livePending: boards.some((b) => b.livePending),
-    };
-    if (boards.length) clockSkew = boards[0].now - Date.now();
+    favBoard = data;
+    clockSkew = data.now - Date.now();
     for (const row of expanded.values()) row.stale = true;
     favError = '';
     if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && view() === 'favorites') refreshFavorites(); }, 5000);
@@ -689,7 +714,7 @@ function renderFavorites() {
   const shown = new Set(list.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
   const wide = wideAlerts(favBoard?.alerts ?? [], new Set(list.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
   $('fav-alerts').replaceChildren(...alertPanel(wide, renderFavorites));
-  fillStops($('fav-stops'), [['', list]], now, favBoard?.alerts);
+  fillStops($('fav-stops'), list, now, favBoard?.alerts);
 }
 
 const VIEWS = {

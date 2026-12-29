@@ -41,17 +41,34 @@ export function sortStops(stops, by) {
 }
 
 /**
- * Stops split into Inbound, Outbound and Nothing due, nearest first in each. A stop
- * served both ways is in both groups, each time with only that direction's lines.
+ * Nearest first, only the stops that are the closest for some line and direction
+ * with something due, each with just those lines.
  */
-export function byDirection(stops) {
-  const near = sortStops(stops, 'distance');
-  const going = (test) => near.map((s) => ({ ...s, lines: s.lines.filter(test) })).filter((s) => s.lines.length);
-  return [
-    ['Inbound', going((l) => l.dir === 1)],
-    ['Outbound', going((l) => l.dir !== 1)],
-    ['Nothing due', near.filter((s) => !s.lines.length)],
-  ].filter(([, list]) => list.length);
+export function closestStops(stops) {
+  const seen = new Set();
+  return sortStops(stops, 'distance').map((s) => ({ ...s, lines: s.lines.filter((l) => {
+    const k = `${l.route}|${l.dir}`;
+    return !seen.has(k) && seen.add(k);
+  }) })).filter((s) => s.lines.length);
+}
+
+/** The same, one entry per line and direction: by line, inbound before outbound. */
+export function closestByLine(stops, nameOf) {
+  const name = (s) => nameOf(s.lines[0].route);
+  return closestStops(stops).flatMap((s) => s.lines.map((line) => ({ ...s, lines: [line] }))).sort((a, b) => name(a).localeCompare(name(b), 'en', { numeric: true }) || b.lines[0].dir - a.lines[0].dir);
+}
+
+/**
+ * The stops worth asking about for those views: the nearest ones, plus the closest
+ * stop on every other line in range. `serves` lists the lines each stop is on.
+ */
+export function stopsForLines(stops, origin, radius) {
+  const inRange = nearby(stops, origin, radius, Infinity), seen = new Set();
+  return inRange.filter((s, i) => {
+    const fresh = s.serves.filter((k) => !seen.has(k));
+    fresh.forEach((k) => seen.add(k));
+    return i < 40 || fresh.length;
+  });
 }
 
 /**

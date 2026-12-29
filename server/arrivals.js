@@ -159,3 +159,13 @@ export function stopsAhead(tt, trips, at) {
     return named(code, t, false);
   });
 }
+
+/** Which lines you can board at each stop, as indexes into `lines` ("route|dir"). */
+export function linesByStop(tt) {
+  const lines = [...new Set(tt.patterns.map(([route, dir]) => `${route}|${dir}`))];
+  const index = new Map(lines.map((k, i) => [k, i])), at = {};
+  for (const [route, dir, , codes] of tt.patterns) {
+    for (const code of codes.slice(0, -1)) (at[code] ??= new Set()).add(index.get(`${route}|${dir}`)); // nobody boards at the last stop
+  }
+  return { lines, at };
+}

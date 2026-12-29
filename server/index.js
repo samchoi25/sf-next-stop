@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { load, save, download, FORMAT } from './gtfs.js';
-import { arrivalsFor, stopsAhead, allLines, lineStops } from './arrivals.js';
+import { arrivalsFor, stopsAhead, allLines, lineStops, linesByStop } from './arrivals.js';
 import { buildMap } from './map.js';
 import { createSearch, downloadPlaces } from './places.js';
 import { createLive, createAlerts, alertsFor, wideAlerts } from './live.js';
@@ -51,7 +51,9 @@ async function redraw(zip, timetable) {
 }
 function use(timetable) {
   tt = timetable;
-  stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes, mapsKey: MAPS_KEY, mapFrame })), 'application/json', 'no-cache');
+  const { lines, at } = linesByStop(tt);
+  const stops = tt.stops.map((x) => [...x, [...(at[x[0]] ?? [])]]);
+  stopsAsset = asset(Buffer.from(JSON.stringify({ stops, lines, routes: tt.routes, mapsKey: MAPS_KEY, mapFrame })), 'application/json', 'no-cache');
 }
 
 await load(MAP_FILE).then((map) => { if (map.frame.height) useMap(map); }, () => {}); // else redrawn below

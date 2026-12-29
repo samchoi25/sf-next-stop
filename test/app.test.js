@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serviceDay, activeServices, arrivalsFor, stopsAhead, allLines, lineStops } from '../server/arrivals.js';
+import { serviceDay, activeServices, arrivalsFor, stopsAhead, allLines, lineStops, linesByStop } from '../server/arrivals.js';
 import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } from '../server/live.js';
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, byDirection, favoriteStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, closestStops, closestByLine, stopsForLines, favoriteStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -242,13 +242,21 @@ test('close-up map keeps the search radius in view, centred on you', () => {
   assert.equal(mapCrop(frame, { lat: 40.7, lon: -74 }, 400, 343, 192), null);
 });
 
-test('direction sort: a stop served both ways is in both groups, with nothing lost', () => {
+test('by line: each line once per direction, at its closest stop with something due', () => {
   const l = (route, dir) => ({ route, dir, times: [{ t: 1 }] });
-  const stops = [{ code: 'far', dist: 9, lines: [l('1', 1)] }, { code: 'both', dist: 5, lines: [l('2', 0), l('3', 1)] }, { code: 'none', dist: 1, lines: [] }, { code: 'out', dist: 2, lines: [l('4', 0)] }];
-  const got = byDirection(stops).map(([title, list]) => [title, list.map((s) => `${s.code}:${s.lines.map((x) => x.route)}`)]);
-  assert.deepEqual(got, [['Inbound', ['both:3', 'far:1']], ['Outbound', ['out:4', 'both:2']], ['Nothing due', ['none:']]]);
-  assert.equal(stops[1].lines.length, 2, 'the original is untouched');
-  assert.deepEqual(byDirection([]), []);
+  const stops = [{ code: 'far', dist: 9, lines: [l('14', 1), l('9', 0)] }, { code: 'mid', dist: 5, lines: [l('14', 0), l('14', 1)] }, { code: 'none', dist: 1, lines: [] }, { code: 'out', dist: 2, lines: [l('14', 0), l('J', 0)] }];
+  assert.deepEqual(closestByLine(stops, (id) => id).map((s) => `${s.lines[0].route} ${s.lines[0].dir} ${s.code}`), ['9 0 far', '14 1 mid', '14 0 out', 'J 0 out']);
+  assert.deepEqual(closestStops(stops).map((s) => `${s.code}:${s.lines.map((x) => `${x.route} ${x.dir}`)}`), ['out:14 0,J 0', 'mid:14 1', 'far:9 0']);
+  assert.equal(stops[0].lines.length, 2, 'the original is untouched');
+});
+
+test('by line: asks about the nearest stops plus the closest on every other line', () => {
+  const me = { lat: 37.76, lon: -122.42 };
+  const stops = Array.from({ length: 60 }, (_, i) => ({ code: String(i), lat: me.lat + i * 1e-5, lon: me.lon, serves: i === 50 || i === 55 ? ['9|1'] : ['14|0'] }));
+  assert.deepEqual(stopsForLines(stops, me, 1600).map((s) => s.code).slice(39), ['39', '50']);
+  assert.equal(stopsForLines(stops, me, 0).length, 1);
+  const { lines, at } = linesByStop({ patterns: [['14', 0, 'X', ['a', 'b', 'c'], []], ['14', 1, 'Y', ['c', 'a'], []]] });
+  assert.deepEqual(Object.fromEntries(Object.entries(at).map(([k, v]) => [k, [...v].map((i) => lines[i])])), { a: ['14|0'], b: ['14|0'], c: ['14|1'] });
 });
 
 test('favorites: a starred stop has every line, a starred line only itself', () => {

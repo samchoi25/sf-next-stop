@@ -44,7 +44,7 @@
     <label><input type="radio" name="sort" value="distance" checked><span>Distance</span></label>
     <label><input type="radio" name="sort" value="soonest"><span>Soonest</span></label>
     <label><input type="radio" name="sort" value="name"><span>Name</span></label>
-    <label><input type="radio" name="sort" value="direction"><span>Direction</span></label>
+    <label><input type="radio" name="sort" value="line"><span>Line</span></label>
   </fieldset>
   <label class="radius"><span class="sr">Show stops within</span>
     <select id="radius">
@@ -64,6 +64,7 @@
 </div>
 
 <main>
+  <label class="option" id="closest-row" hidden><input type="checkbox" id="closest" checked> Only the closest stop for each line</label>
   <p id="status" role="status"></p>
   <div id="near-alerts"></div>
   <ol id="stops"></ol>
