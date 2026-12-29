@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SF Next Stop: transit departures near you</title>
+<meta name="description" content="The nearest San Francisco bus, streetcar and cable car stops, and what's coming next.">
+<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12191b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>SF Next Stop</h1>
+  <p id="where">Finding stops near you</p>
+  <div class="find">
+    <button id="locate" type="button">Use my location</button>
+    <form id="search" role="search">
+      <label class="sr" for="q">Search for a stop</label>
+      <input id="q" type="search" placeholder="Or search, e.g. Church & 24th" autocomplete="off" enterkeyhint="search">
+      <ul id="matches" hidden></ul>
+    </form>
+  </div>
+</header>
+
+<div class="controls" id="controls" hidden>
+  <fieldset class="sort">
+    <legend class="sr">Sort stops by</legend>
+    <label><input type="radio" name="sort" value="distance" checked><span>Distance</span></label>
+    <label><input type="radio" name="sort" value="soonest"><span>Soonest</span></label>
+    <label><input type="radio" name="sort" value="name"><span>Stop name</span></label>
+  </fieldset>
+  <label class="radius"><span class="sr">Show stops within</span>
+    <select id="radius">
+      <option value="400">¼ mile</option>
+      <option value="800">½ mile</option>
+      <option value="1600">1 mile</option>
+    </select>
+  </label>
+</div>
+
+<main>
+  <p id="status" role="status"></p>
+  <ol id="stops"></ol>
+</main>
+
+<footer>
+  <p>Your exact location stays on this device. The server only sees which stops you're looking at.</p>
+  <details>
+    <summary>About the data</summary>
+    <p>Unofficial app, not affiliated with SFMTA. Schedules from SFMTA, live predictions from 511.org.</p>
+    <p>Reproduced with permission granted by the City and County of San Francisco. The information has been provided by means of a nonexclusive, limited, and revocable license granted by the City and County of San Francisco.</p>
+    <p>The City and County of San Francisco does not guarantee the accuracy, adequacy, completeness or usefulness of any information. The City and County of San Francisco provides this information "as is," without warranty of any kind, express or implied, including but not limited to warranties of merchantability or fitness for a particular purpose, and assumes no responsibility for anyone's use of the information.</p>
+    <p>The SFMTA and its employees, officers, directors and agents shall not be liable for damages of any kind arising from the use of the data or this app.</p>
+  </details>
+</footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
