@@ -81,3 +81,18 @@ export function mergeMatches(query, stops, places) {
   // "2300 mission" is an address; "24th & church" is more likely a stop
   return /^\s*\d+\s+\S/.test(query) ? [...extra, ...near.slice(0, 2)] : [...near.slice(0, extra.length ? 4 : 6), ...extra.slice(0, 4)];
 }
+
+/** "O'SHAUGHNESSY-18TH ST" -> "O'Shaughnessy-18th St" */
+export const lineName = (s) => s.toLowerCase()
+  .replace(/(^|[\s\-(']|\bmc)([a-z])/g, (_, a, b) => a + b.toUpperCase())
+  .replace(/\bmc(?=[A-Z])/g, 'Mc').replace(/\bBart\b/g, 'BART');
+
+/** Lines sorted the way people look for them, in named groups. */
+export function groupLines(lines) {
+  const groups = { 'Metro and streetcars': [], 'Cable cars': [], 'Rapid and express buses': [], Buses: [], 'Night and substitute buses': [] };
+  const of = (l) => (l.type === 0 ? 'Metro and streetcars' : l.type === 5 ? 'Cable cars'
+    : /OWL|BUS/.test(`${l.name} ${l.long}`) ? 'Night and substitute buses' : /\d[A-Z]+$/.test(l.name) ? 'Rapid and express buses' : 'Buses');
+  for (const l of lines) groups[of(l)].push(l);
+  for (const g of Object.values(groups)) g.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  return Object.entries(groups).filter(([, g]) => g.length);
+}

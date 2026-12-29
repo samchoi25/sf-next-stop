@@ -5,10 +5,10 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { load, save, download, FORMAT } from './gtfs.js';
-import { arrivalsFor, stopsAhead } from './arrivals.js';
+import { arrivalsFor, stopsAhead, allLines, lineStops } from './arrivals.js';
 import { buildMap } from './map.js';
 import { createSearch, downloadPlaces } from './places.js';
-import { createLive } from './live.js';
+import { createLive, createAlerts, alertsFor } from './live.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DATA_FILE = process.env.DATA_FILE || 'data/timetable.json.gz';
@@ -95,6 +95,7 @@ let searchPlaces = () => [];
 })().catch((e) => console.error(`Address search is off: ${e.message}`));
 
 const live = createLive(process.env.API_511_KEY);
+const alerts = createAlerts(process.env.API_511_KEY);
 
 function send(req, res, status, a) {
   const headers = {
@@ -139,14 +140,26 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/arrivals') {
       const codes = [...new Set((url.searchParams.get('stops') ?? '').split(',').filter((c) => /^\w{1,10}$/.test(c)))];
       if (!codes.length || codes.length > MAX_STOPS) return json(req, res, 400, { error: `Pass 1 to ${MAX_STOPS} stop codes` });
-      const predictions = await live.get();
+      const [predictions, notices] = await Promise.all([live.get(), alerts.get()]);
       const now = Date.now();
+      const stops = arrivalsFor(tt, codes, predictions?.byStop, now);
       return json(req, res, 200, {
         now, live: Boolean(predictions), livePending: !predictions && live.pending,
-        stops: arrivalsFor(tt, codes, predictions?.byStop, now),
+        stops, alerts: alertsFor(notices, Object.values(stops).flat().map((l) => l.route), codes, now, tt.names),
       });
     }
     if (url.pathname === '/map.svg' && mapAsset) return send(req, res, 200, mapAsset);
+    if (url.pathname === '/api/lines') return json(req, res, 200, { lines: allLines(tt, (await live.get())?.byStop) });
+    if (url.pathname === '/api/line') {
+      const route = url.searchParams.get('route') ?? '';
+      if (!Object.hasOwn(tt.routes, route)) return json(req, res, 404, { error: 'No such line' });
+      const [predictions, notices] = await Promise.all([live.get(), alerts.get()]);
+      const now = Date.now();
+      const directions = lineStops(tt, route, predictions?.byStop, now);
+      const own = alertsFor(notices, [route], directions.flatMap((d) => d.stops.map((s) => s.code)), now, tt.names)
+        .filter((a) => !a.routes.length || a.routes.includes(route)); // other lines share these stops
+      return json(req, res, 200, { now, directions, alerts: own });
+    }
     if (url.pathname === '/api/ahead') {
       const q = Object.fromEntries(url.searchParams);
       const at = { stop: q.stop, route: q.route, dir: Number(q.dir), t: Number(q.t), trip: q.trip, pattern: q.pattern ? Number(q.pattern) : undefined };

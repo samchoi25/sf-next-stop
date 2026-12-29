@@ -14,8 +14,9 @@ The schedule is rechecked twice a day; addresses refresh on each deploy, or with
 
 Without a key the app shows scheduled times and says so. For live ones, get a free
 token at https://511.org/open-data/token and copy `.env.example` to `.env` with it.
-The key allows 60 requests an hour, so the server makes one citywide request every
-65 seconds at most, shared by all visitors. Run only one machine per key.
+The key allows 60 requests an hour, so the server makes one citywide request for
+predictions every 75 seconds and one for service alerts every 10 minutes at most, shared by
+all visitors. Run only one machine per key.
 
 ## Walking directions
 

@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -53,6 +53,7 @@ function pickStops() {
 }
 
 async function refresh() {
+  if (location.hash) return refreshLines();
   if (!near.length) return;
   const mine = ++request;
   try {
@@ -74,7 +75,7 @@ async function refresh() {
   render();
 }
 
-// Expanded lines: "stop|route|dir" -> { vehicle, stops, failed, stale }
+// Expanded lines: "stop|route|dir" -> { vehicle, stops, failed, stale, scroll, list }
 const expanded = new Map();
 const vehicleId = (x) => (x.trip ? `live ${x.trip}` : `${x.pattern} ${x.t}`);
 
@@ -96,7 +97,8 @@ async function loadAhead(key, stop, line) {
   render();
 }
 
-function aheadList(row, color, now) {
+let lastScroll = 0;
+function aheadList(row, now) {
   if (!row.stops) return el('p', { className: 'ahead-note', textContent: row.failed ? "Couldn't load the stops ahead. Close and reopen this line to try again." : 'Loading stops…' });
   const left = row.stops.filter((s) => s.t > now - 30_000);
   if (!left.length) return el('p', { className: 'ahead-note', textContent: 'No more stops after this one.' });
@@ -108,18 +110,52 @@ function aheadList(row, color, now) {
     b.dataset.focus = `ahead ${s.code}`;
     return el('li', {}, b);
   }));
-  list.style.setProperty('--route', color);
+  list.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
+  row.list = list;
   return list;
 }
+
+function routeBadge(r) {
+  const badge = el('span', { className: `badge${r.name.length > 3 ? ' long' : ''}`, textContent: r.name });
+  badge.style.background = `#${r.color}`;
+  badge.style.color = `#${r.text}`;
+  return badge;
+}
+
+const ALERTS_SHOWN = 3;
+let allAlerts = false;
+function alertItem(a, where = false) {
+  // Many notices already start with their line numbers; don't say it twice.
+  const said = a.routes.length > 0 && a.text.startsWith(routes[a.routes[0]]?.name ?? a.routes[0]);
+  const badges = a.routes.length && a.routes.length <= 4 && !said
+    ? [el('span', { className: 'alert-lines' }, ...a.routes.map((r) => routeBadge(routes[r] ?? { name: r, color: '444444', text: 'FFFFFF' })))] : [];
+  const text = el('p', {}, a.text);
+  if (a.detail) text.append(el('small', { textContent: a.detail }));
+  if (where && a.at.length) text.append(el('small', { textContent: `At ${a.at.slice(0, 3).join('; ')}${a.at.length > 3 ? ` and ${a.at.length - 3} more` : ''}` }));
+  return el('li', {}, ...badges, text);
+}
+
+/** A list of notices; long ones start short. `redraw` runs after "Show all". */
+function alertPanel(alerts, redraw) {
+  if (!alerts.length) return [];
+  const shown = allAlerts ? alerts : alerts.slice(0, ALERTS_SHOWN);
+  const box = el('section', { className: 'alerts' }, el('h3', { textContent: 'Service alerts' }), el('ul', {}, ...shown.map((a) => alertItem(a, true))));
+  box.setAttribute('aria-label', 'Service alerts');
+  if (alerts.length > ALERTS_SHOWN) {
+    const more = el('button', { type: 'button', textContent: allAlerts ? 'Show fewer' : `Show all ${alerts.length}`, onclick: () => { allAlerts = !allAlerts; redraw(); } });
+    more.dataset.focus = 'alerts';
+    box.append(more);
+  }
+  return [box];
+}
+const stopAlerts = (alerts, code) => alerts.filter((a) => a.stops.includes(code));
 
 function lineRow(line, now, stop) {
   const r = routes[line.route] ?? { name: line.route, long: '', color: '444444', text: 'FFFFFF' };
   const mins = (t) => Math.max(0, Math.floor((t - now) / 60_000));
   const [first, ...rest] = line.times;
   const m = mins(first.t);
-  const badge = el('span', { className: `badge${r.name.length > 3 ? ' long' : ''}`, textContent: r.name });
-  badge.style.background = `#${r.color}`;
-  badge.style.color = `#${r.text}`;
+  const badge = routeBadge(r);
 
   const next = el('span', { className: `next${first.live ? ' is-live' : ''}` });
   if (m === 0) next.append('Now');
@@ -142,7 +178,7 @@ function lineRow(line, now, stop) {
   button.dataset.focus = key;
   if (!row) return el('li', {}, button);
   if (row.stale || row.vehicle !== vehicleId(first)) loadAhead(key, stop, line);
-  return el('li', {}, button, aheadList(row, `#${r.color}`, now));
+  return el('li', {}, button, aheadList(row, now));
 }
 
 function stopRow(s, now) {
@@ -161,6 +197,8 @@ function stopRow(s, now) {
   const row = el('li', { className: 'stop' },
     el('h2', { textContent: s.name }),
     el('p', { className: 'meta' }, `${distanceText(s.dist)}, `, map, `, stop ${s.code}`));
+  const notices = stopAlerts(board?.alerts ?? [], s.code);
+  if (notices.length) row.append(el('ul', { className: 'alerts at-stop' }, ...notices.map((a) => alertItem(a))));
   if (s.lines.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l) => lineRow(l, now, s.code))));
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
   return row;
@@ -225,6 +263,7 @@ $('walk').addEventListener('close', () => {
 });
 
 function render() {
+  for (const row of expanded.values()) if (row.list?.isConnected) row.scroll = row.list.scrollTop;
   $('controls').hidden = !origin;
   if (origin) $('where').textContent = `Near ${origin.label ?? 'you'}`;
   const now = Date.now() + clockSkew;
@@ -245,6 +284,12 @@ function render() {
   }
   if ($('status').textContent !== status) $('status').textContent = status;
 
+  const shownCodes = new Set(near.map((s) => s.code));
+  const general = (near.length ? board?.alerts ?? [] : []).filter((a) => !a.stops.some((c) => shownCodes.has(c)));
+  const heldAlerts = $('alerts').contains(document.activeElement);
+  $('alerts').replaceChildren(...alertPanel(general, render));
+  if (heldAlerts) $('alerts').querySelector('button')?.focus({ preventScroll: true });
+
   // Keep keyboard focus on the same control across redraws.
   const held = document.activeElement?.closest?.('[data-focus]'), heldKey = held?.dataset.focus;
   const focused = held?.closest('.stop')?.dataset.code;
@@ -253,6 +298,7 @@ function render() {
     row.dataset.code = s.code;
     return row;
   }));
+  for (const row of expanded.values()) if (row.list && row.scroll) row.list.scrollTop = row.scroll;
   if (focused) {
     const row = document.querySelector(`.stop[data-code="${focused}"]`);
     [...(row?.querySelectorAll('[data-focus]') ?? [])].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
@@ -285,6 +331,7 @@ function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   typing++;
   expanded.clear();
+  asked = true;
   $('q').value = '';
   $('q').blur(); // puts the phone keyboard away
   options = [];
@@ -372,8 +419,104 @@ for (const r of document.querySelectorAll('[name=sort]')) {
 if ([...$('radius').options].some((o) => o.value === savedRadius)) $('radius').value = savedRadius;
 $('radius').addEventListener('change', () => { store.set('radius', $('radius').value); pickStops(); });
 
+// The Lines tab: "#lines" lists every line, "#line/14R" shows one.
+let linesData = null, lineData = null, lineDir = null, linesError = '';
+const shownRoute = () => (location.hash.startsWith('#line/') ? decodeURIComponent(location.hash.slice(6)) : null);
+
+async function refreshLines() {
+  const route = shownRoute();
+  linesError = '';
+  try {
+    await loaded;
+    const res = await fetch(route ? `/api/line?${new URLSearchParams({ route })}` : '/api/lines');
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    if (route) { lineData = { route, ...data }; clockSkew = data.now - Date.now(); } else linesData = data.lines;
+  } catch (e) {
+    linesError = e.message === '404' ? "That line doesn't exist." : "Couldn't load this. Trying again shortly.";
+  }
+  if (route === shownRoute()) renderLines();
+}
+
+function renderLines() {
+  if (!location.hash) return;
+  const route = shownRoute(), box = $('lines');
+  const heldKey = box.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const note = (text) => el('p', { className: 'note', textContent: text });
+  if (!route) {
+    box.replaceChildren(...(linesData ? groupLines(linesData).flatMap(([title, lines]) => [
+      el('h2', { textContent: title }),
+      el('ul', { className: 'grid' }, ...lines.map((l) => {
+        const a = el('a', { href: `#line/${encodeURIComponent(l.id)}` }, routeBadge(routes[l.id]),
+          el('span', {}, el('span', { className: 'long-name', textContent: lineName(l.long) }), l.running ? '' : el('small', { textContent: 'Not running right now' })));
+        a.dataset.focus = l.id;
+        return el('li', {}, a);
+      })),
+    ]) : [note(linesError || 'Loading lines…')]));
+  } else {
+    const back = el('a', { className: 'back', href: '#lines', textContent: 'All lines' });
+    back.dataset.focus = 'back';
+    const r = routes[route], d = lineData?.route === route ? lineData.directions : null;
+    const parts = [back];
+    if (r) parts.push(el('div', { className: 'line-title' }, routeBadge(r), el('h2', { textContent: lineName(r.long) })));
+    if (!d) parts.push(note(linesError || 'Loading stops…'));
+    else {
+      const shown = d.find((x) => x.dir === lineDir) ?? d[0], now = Date.now() + clockSkew;
+      parts.push(el('div', { className: 'directions' }, ...d.map((x) => {
+        const b = el('button', { type: 'button', onclick: () => { lineDir = x.dir; renderLines(); } }, x.dest, el('small', { textContent: x.dir === 1 ? 'Inbound' : 'Outbound' }));
+        b.setAttribute('aria-pressed', String(x === shown));
+        b.dataset.focus = `dir ${x.dir}`;
+        return b;
+      })));
+      if (linesError) parts.push(note(linesError));
+      const here = new Set(shown.stops.map((s) => s.code)), notices = lineData.alerts ?? [];
+      parts.push(...alertPanel(notices.filter((a) => !a.stops.some((c) => here.has(c))), renderLines));
+      if (shown.stops.every((s) => !s.t)) parts.push(note('Nothing due on this line in the next 90 minutes.'));
+      parts.push(el('ol', { className: 'line-stops' }, ...shown.stops.map((s, i) => {
+        const min = s.t === null || s.t < now - 30_000 ? null : Math.max(0, Math.floor((s.t - now) / 60_000));
+        const b = el('button', { type: 'button', onclick: () => { choose(s); goNearby(); } },
+          el('span', { textContent: s.name }),
+          el('small', { className: s.live ? 'is-live' : '', textContent: min === null ? '' : min === 0 ? 'Now' : `${min} min` }));
+        b.setAttribute('aria-label', `${s.name}${min === null ? '' : `, next in ${min} minutes`}. Show departures near here`);
+        b.dataset.focus = `stop ${i}`;
+        const at = stopAlerts(notices, s.code);
+        return el('li', {}, b, ...(at.length ? [el('ul', { className: 'alerts at-stop' }, ...at.map((a) => alertItem({ ...a, routes: [] })))] : []));
+      })));
+    }
+    box.replaceChildren(...parts);
+  }
+  if (heldKey) [...box.querySelectorAll('[data-focus]')].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
+}
+
+let asked = false;
+function showView() {
+  const lines = Boolean(location.hash);
+  $('nearby').hidden = lines;
+  $('lines').hidden = !lines;
+  for (const [id, on] of [['tab-nearby', !lines], ['tab-lines', lines]]) {
+    if (on) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
+  }
+  if (lines) renderLines(); else render();
+  if (!lines && !asked) { asked = true; locate(); } // browsing lines never asks for a location
+  scrollTo(0, 0);
+  refresh();
+}
+// Links, Back and Forward all land here; some browsers fire only one of these.
+let viewed = location.hash;
+const moved = () => {
+  if (location.hash === viewed) return;
+  viewed = location.hash;
+  lineDir = null;
+  allAlerts = false;
+  showView();
+};
+addEventListener('hashchange', moved);
+addEventListener('popstate', moved);
+const goNearby = () => { history.pushState(null, '', location.pathname); moved(); }; // no "#" left behind
+$('tab-nearby').addEventListener('click', (e) => { e.preventDefault(); if (location.hash) goNearby(); });
+
 setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
-setInterval(() => { if (!document.hidden && board) render(); }, 10_000);
+setInterval(() => { if (document.hidden || Date.now() - lastScroll < 1500) return; if (location.hash) renderLines(); else if (board) render(); /* don't cut off a swipe */ }, 10_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
-locate();
+showView();

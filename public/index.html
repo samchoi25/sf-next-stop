@@ -17,6 +17,14 @@
     <h1>SF Next Stop</h1>
     <button id="map-show" type="button" hidden>Map</button>
   </div>
+  <nav aria-label="Browse">
+    <a href="#" id="tab-nearby">Nearby</a>
+    <a href="#lines" id="tab-lines">Lines</a>
+  </nav>
+</header>
+
+<div id="nearby">
+<div class="start">
   <p id="where">Finding stops near you</p>
   <div class="find">
     <button id="locate" type="button">Use my location</button>
@@ -26,7 +34,7 @@
       <ul id="matches" role="listbox" aria-label="Suggestions" hidden></ul>
     </form>
   </div>
-</header>
+</div>
 
 <div class="controls" id="controls" hidden>
   <fieldset class="sort">
@@ -46,8 +54,12 @@
 
 <main>
   <p id="status" role="status"></p>
+  <div id="alerts"></div>
   <ol id="stops"></ol>
 </main>
+</div>
+
+<section id="lines" aria-label="Lines" hidden></section>
 
 <footer>
   <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
@@ -88,7 +100,7 @@
   </div>
   <div id="walk-map"></div>
   <div class="walk-apps">
-    <a id="walk-apple" target="_blank" rel="noopener noreferrer">Apple Maps</a>
+    <a id="walk-apple" autofocus target="_blank" rel="noopener noreferrer">Apple Maps</a>
     <a id="walk-google" target="_blank" rel="noopener noreferrer">Google Maps</a>
   </div>
 </dialog>

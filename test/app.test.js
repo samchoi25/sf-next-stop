@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serviceDay, activeServices, arrivalsFor, stopsAhead } from '../server/arrivals.js';
-import { parseStopMonitoring, createLive } from '../server/live.js';
+import { serviceDay, activeServices, arrivalsFor, stopsAhead, allLines, lineStops } from '../server/arrivals.js';
+import { parseStopMonitoring, createLive, parseAlerts, alertsFor } from '../server/live.js';
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -181,4 +181,40 @@ test('map: the pin frame agrees with where stops are drawn', () => {
 });
 test('simplify keeps corners and drops points on a straight line', () => {
   assert.deepEqual(simplify([[0, 0], [5, 0.1], [10, 0], [10, 10]], 0.5), [[0, 0], [10, 0], [10, 10]]);
+});
+
+test('browsing lines: usual route, next departures, and whether it is running', () => {
+  const net = { ...line, calendar: tt.calendar, exceptions: {}, routes: { 9: { name: '9', long: 'X', type: 3 }, Z: { name: 'Z', long: 'Unused', type: 3 } } };
+  const ten = at('2026-12-29T09:59:00-08:00');
+  const [d, ...rest] = lineStops(net, '9', null, ten);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([d.dest, d.stops.map((s) => s.name)], ['Last', ['First', 'Second', 'Third', 'Last']]);
+  assert.deepEqual(d.stops.map((s) => s.t && (s.t - ten) / 1000), [60, 120, 240, null]);
+  assert.deepEqual(allLines(net, null, ten).map((l) => [l.id, l.running]), [['9', true]]);
+  assert.equal(allLines(net, null, at('2026-12-29T03:00:00-08:00'))[0].running, false);
+  assert.equal(allLines(net, new Map([['1', [{ route: '9' }]]]), at('2026-12-29T03:00:00-08:00'))[0].running, true);
+});
+test('line names and groups', () => {
+  assert.equal(lineName("O'SHAUGHNESSY-18TH ST"), "O'Shaughnessy-18th St");
+  assert.equal(lineName('BART EARLY BIRD'), 'BART Early Bird');
+  const g = Object.fromEntries(groupLines([['14R', 'MISSION RAPID', 3], ['5', 'FULTON', 3], ['14', 'MISSION', 3], ['J', 'CHURCH', 0], ['CA', 'X', 5], ['NBUS', 'JUDAH BUS', 3], ['90', 'SAN BRUNO OWL', 3]]
+    .map(([name, long, type]) => ({ name, long, type }))).map(([k, v]) => [k, v.map((l) => l.name).join()]));
+  assert.deepEqual(Object.values(g), ['J', 'CA', '14R', '5,14', '90,NBUS']);
+});
+
+test('service alerts: only current ones, for the lines and stops shown', () => {
+  const alert = (Id, text, on, Start = 0, End = 0, more = text) => ({ Id, Alert: { ActivePeriods: [{ Start, End }], InformedEntities: on.map(([RouteId, StopId]) => ({ AgencyId: 'SF', RouteId, StopId })),
+    HeaderText: { Translations: [{ Text: 'x', Language: 'es' }, { Text: text, Language: 'en' }] }, DescriptionText: { Translations: [{ Text: more, Language: 'en' }] } } });
+  const many = Array.from({ length: 20 }, (_, i) => ['T', String(i)]);
+  const all = parseAlerts({ Entities: [
+    alert('a', '27 stop closed', [['27', '100']]), alert('b', 'T delay', many, 0, 0, 'Door issue'), alert('c', 'Expired', [['27', '100']], 0, 50),
+    alert('d', 'Later', [['27', '100']], 9e9), alert('e', 'Storm', [[undefined, undefined]]), alert('f', '', [['27', '100']]), { Id: 'g', Alert: null }] });
+  const got = (r, s) => alertsFor(all, r, s, 100_000).map((a) => [a.id, a.stops.join()]);
+  assert.deepEqual(got(['27'], ['5']), [['a', ''], ['e', '']]);
+  assert.deepEqual(got([], ['100']), [['a', '100'], ['e', '']], 'a closed stop still warns when nothing is due there');
+  assert.deepEqual(got(['T'], ['5']), [['b', ''], ['e', '']], 'a long stretch is a line alert');
+  assert.deepEqual(alertsFor(all, ['T'], [], 100_000)[0].detail, 'Door issue');
+  assert.deepEqual(alertsFor(null, ['T'], []), []);
+  assert.deepEqual(alertsFor(all, ['27'], [], 100_000, { 100: ['Main St', 0, 0] })[0].at, ['Main St']);
+  assert.throws(() => parseAlerts({ error: 1 }), /Unexpected/);
 });

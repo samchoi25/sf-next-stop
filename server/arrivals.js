@@ -83,6 +83,39 @@ export function arrivalsFor(tt, codes, live, now = Date.now()) {
   return out;
 }
 
+/** Every line, and whether it has anything due in the next 90 minutes. */
+export function allLines(tt, live, now = Date.now()) {
+  const running = new Set();
+  for (const visits of live?.values() ?? []) for (const v of visits) running.add(v.route);
+  const starts = [...new Set(tt.patterns.map((p) => p[3][0]))];
+  for (const lines of Object.values(arrivalsFor(tt, starts, null, now))) for (const l of lines) running.add(l.route);
+  return Object.entries(tt.routes).filter(([id]) => tt.patterns.some((p) => p[0] === id))
+    .map(([id, r]) => ({ id, name: r.name, long: r.long, type: r.type, running: running.has(id) }));
+}
+
+/** One line's stops in order for each direction, with the next departure at each. */
+export function lineStops(tt, route, live, now = Date.now()) {
+  const trips = new Map(); // pattern -> trips today, so the usual full route wins over odd ones
+  const today = activeServices(tt, serviceDay(now));
+  tt.patterns.forEach((p, i) => {
+    if (p[0] !== route) return;
+    const at = tt.times[p[3][0]] ?? [];
+    const count = (ok) => at.filter(([q, s]) => q === i && ok(s)).reduce((n, x) => n + x[2].length, 0);
+    trips.set(i, count((s) => today.has(s)) * 1000 + count(() => true));
+  });
+  return [1, 0].flatMap((dir) => {
+    const own = [...trips].filter(([i]) => tt.patterns[i][1] === dir).sort((a, b) => b[1] - a[1]);
+    if (!own.length) return [];
+    const [, , dest, codes] = tt.patterns[own[0][0]];
+    const due = arrivalsFor(tt, codes, live, now);
+    return [{ dir, dest, stops: codes.map((code) => {
+      const [name, lat, lon] = tt.names[code];
+      const next = due[code]?.find((l) => l.route === route && l.dir === dir)?.times[0];
+      return { code, name, lat, lon, t: next?.t ?? null, live: next?.live ?? false };
+    }) }];
+  });
+}
+
 /**
  * The stops one vehicle still has ahead of it after `stop`, with times.
  * @param trips live trip -> [{stop, t}], or null
