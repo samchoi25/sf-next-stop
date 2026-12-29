@@ -63,7 +63,6 @@ export function simplify(pts, tol) {
 
 const n = (v) => String(Math.round(v * 10) / 10);
 const path = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${n(x)} ${n(y)}`).join('');
-const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function drawMap(tt, shapes, streets) {
   const { height, xy } = projection(tt.stops);
@@ -76,44 +75,14 @@ export function drawMap(tt, shapes, streets) {
     .map((s) => ({ route: s.route, pts: simplify(s.points.map(([lon, lat]) => xy(lon, lat)), 0.5) }))
     .sort((a, b) => rank(a.route) - rank(b.route));
 
-  // One badge per route (two for long ones), at the first spot along it that is free.
-  const taken = [], badges = [];
-  const longest = new Map();
-  const length = (pts) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
-  for (const l of lines) if (length(l.pts) > (longest.get(l.route)?.len ?? 0)) longest.set(l.route, { len: length(l.pts), pts: l.pts });
-  const along = (pts, d) => {
-    for (let i = 1; i < pts.length; i++) {
-      const s = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      if (d <= s && s) return [pts[i - 1][0] + ((pts[i][0] - pts[i - 1][0]) * d) / s, pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * d) / s];
-      d -= s;
-    }
-    return pts.at(-1);
-  };
-  for (const [route, { len, pts }] of [...longest].sort((a, b) => a[1].len - b[1].len)) {
-    const { name, color, text } = tt.routes[route];
-    if (/OWL$|BUS$/.test(name)) continue; // night and substitute buses follow lines already labelled
-    const w = 9 + name.length * 7.2, h = 15;
-    for (const start of len > 500 ? [0, 0.6] : [0]) {
-      for (let f = start; f <= 1; f += 0.02) {
-        const [x, y] = along(pts, len * f);
-        const cx = Math.min(WIDTH - w / 2 - 2, Math.max(w / 2 + 2, x)), cy = Math.min(height - h / 2 - 2, Math.max(h / 2 + 2, y));
-        if (taken.some((t) => Math.abs(t[0] - cx) < (t[2] + w) / 2 + 2 && Math.abs(t[1] - cy) < h + 2)) continue;
-        taken.push([cx, cy, w]);
-        badges.push(`<rect x="${n(cx - w / 2)}" y="${n(cy - h / 2)}" width="${n(w)}" height="${h}" rx="4" fill="#${color}" class="b"/><text x="${n(cx)}" y="${n(cy + 4)}" fill="#${text}">${esc(name)}</text>`);
-        break;
-      }
-    }
-  }
-
   const width = (r) => [2, 2.6, 4][rank(r)];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}">
-<style>.bg{fill:#f3f5f4}.r{stroke:#d5dcda}.b{stroke:#f3f5f4}.s{stroke:#172124}.i{stroke:#fff}path{fill:none;stroke-linecap:round;stroke-linejoin:round}text{font:700 11.5px Avenir Next,Segoe UI,Roboto,sans-serif;text-anchor:middle}@media(prefers-color-scheme:dark){.bg{fill:#12191b}.r{stroke:#2a373a}.b{stroke:#12191b}.s{stroke:#e9efed}.i{stroke:#12191b}}</style>
+<style>.bg{fill:#f3f5f4}.r{stroke:#d5dcda}.s{stroke:#172124}.i{stroke:#fff}path{fill:none;stroke-linecap:round;stroke-linejoin:round}@media(prefers-color-scheme:dark){.bg{fill:#12191b}.r{stroke:#2a373a}.s{stroke:#e9efed}.i{stroke:#12191b}}</style>
 <rect class="bg" width="100%" height="100%"/>
 <path class="r" stroke-width=".9" d="${roads.map(path).join('')}"/>
 ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${width(l.route)}" d="${path(l.pts)}"/>`).join('\n')}
 <path class="s" stroke-width="3.6" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
 <path class="i" stroke-width="1.7" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
-${badges.join('')}
 </svg>`;
 }
 

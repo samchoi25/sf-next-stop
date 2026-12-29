@@ -177,7 +177,8 @@ test('map: the pin frame agrees with where stops are drawn', () => {
   }
   const route = { name: '<9>', color: '005B95', text: 'FFFFFF', type: 3 };
   const svg = drawMap({ stops, routes: { 9: route } }, [{ route: '9', points: [[-122.5, 37.7], [-122.38, 37.8]] }], []);
-  assert.ok(svg.includes('&#60;9&#62;') && !svg.includes('<9>') && !svg.includes('NaN'));
+  assert.ok(svg.includes(`stroke="#${route.color}"`) && !svg.includes('NaN'), 'the line is drawn');
+  assert.ok(!svg.includes('<text') && !svg.includes(route.name), 'without its name');
 });
 test('simplify keeps corners and drops points on a straight line', () => {
   assert.deepEqual(simplify([[0, 0], [5, 0.1], [10, 0], [10, 10]], 0.5), [[0, 0], [10, 0], [10, 10]]);

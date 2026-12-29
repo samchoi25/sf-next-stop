@@ -93,7 +93,7 @@ export const onMap = (frame, { lat, lon }) => ({
 
 /**
  * The part of the map to show in a w by h pixel box: everything within `radius`
- * metres, but never so close that the line labels swamp it.
+ * metres, but never so close that it loses its surroundings.
  */
 export function mapCrop(frame, origin, radius, w, h, maxScale = 1.7) {
   const c = onMap(frame, origin);
