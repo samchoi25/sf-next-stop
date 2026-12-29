@@ -525,13 +525,14 @@ addEventListener('resize', () => { if (!location.hash) drawArea(); });
 // The fixed map image. It opens whole. A tap zooms to that spot; once the stops are
 // far enough apart to pick one, tapping a stop moves the location there.
 const PICK_SCALE = 1.2, TAP_SCALE = 2; // pixels per map unit
-let mapView = null;
+let mapView = null, mapMouse = null; // where the mouse is over the full map
 mapView = mapViewer($('map-zoom'), { layer: $('map-dots'), always: true, changed(zoomed) {
   const pick = canPick();
   $('map-out').hidden = !zoomed;
   $('map-zoom').classList.toggle('pick', pick);
   const hint = pick ? 'Tap a stop to see departures there.' : 'Pinch, scroll or tap to zoom in.';
   if ($('map-hint').textContent !== hint) $('map-hint').textContent = hint;
+  nameOnMap();
 } });
 function mapScale() { return mapView?.view ? $('map-zoom').clientWidth / mapView.view.w : 0; }
 function canPick() { return mapScale() >= PICK_SCALE; }
@@ -544,6 +545,15 @@ function stopAt(x, y) {
     if (d < gap) { best = s; gap = d; }
   }
   return best;
+}
+/** Names the stop under the mouse, in whichever corner is clear of it. */
+function nameOnMap() {
+  const stop = mapMouse && mapView?.view ? stopAt(mapMouse.x, mapMouse.y) : null;
+  $('map-name').hidden = !stop;
+  $('map-name').textContent = stop?.name ?? '';
+  if (!stop) return;
+  const { y, h } = mapView.view;
+  $('map-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
 }
 function wholeMap(reset) {
   const box = $('map-zoom'), scale = Math.min(box.clientWidth / mapFrame.width, box.clientHeight / mapFrame.height);
@@ -583,9 +593,12 @@ $('map-zoom').addEventListener('click', (e) => {
   if (location.hash) goNearby();
   scrollTo(0, 0);
 });
-$('map-zoom').addEventListener('pointermove', (e) => { // names the stop under the mouse
-  if (e.pointerType === 'mouse' && !e.buttons) $('map-zoom').title = canPick() ? stopAt(e.clientX, e.clientY)?.name ?? '' : '';
+$('map-zoom').addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  mapMouse = { x: e.clientX, y: e.clientY };
+  nameOnMap();
 });
+$('map-zoom').addEventListener('pointerleave', () => { mapMouse = null; nameOnMap(); });
 $('map-out').addEventListener('click', () => { wholeMap(true).catch(() => {}); $('map-zoom').focus({ preventScroll: true }); });
 $('map-zoom').addEventListener('keydown', (e) => {
   const r = $('map-zoom').getBoundingClientRect(), step = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
@@ -597,7 +610,11 @@ $('map-zoom').addEventListener('keydown', (e) => {
 });
 $('map-close').addEventListener('click', () => $('map').close());
 $('map').addEventListener('click', (e) => { if (e.target === $('map')) $('map').close(); });
-$('map').addEventListener('close', () => document.documentElement.classList.remove('modal-open'));
+$('map').addEventListener('close', () => {
+  document.documentElement.classList.remove('modal-open');
+  mapMouse = null;
+  nameOnMap();
+});
 addEventListener('resize', () => { if ($('map').open) wholeMap(true).catch(() => {}); });
 
 let walkCode = null;

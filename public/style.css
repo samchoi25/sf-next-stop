@@ -148,8 +148,10 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 #area.shut #area-map { display: none; }
 #area-toggle { position: absolute; top: .4rem; right: .4rem; min-height: 2.25rem; padding: 0 .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--field); font-size: .875rem; font-weight: 600; cursor: pointer; }
 #area.shut #area-toggle { position: static; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); }
-#area-name { position: absolute; left: .4rem; bottom: .4rem; max-width: calc(100% - .8rem); padding: .2rem .6rem; border-radius: .35rem; background: var(--ink); color: var(--bg); font-size: .875rem; font-weight: 600; pointer-events: none; }
-#area-name.top { top: .4rem; bottom: auto; max-width: calc(100% - 7.5rem); }
+/* Above the dots, so a marker never covers the name. */
+.map-name { z-index: 4; position: absolute; left: .4rem; bottom: .4rem; max-width: calc(100% - .8rem); padding: .2rem .6rem; border-radius: .35rem; background: var(--ink); color: var(--bg); font-size: .875rem; font-weight: 600; pointer-events: none; }
+.map-name.top { top: .4rem; bottom: auto; }
+#area-name.top { max-width: calc(100% - 7.5rem); }
 .dot { position: absolute; width: .7rem; height: .7rem; border: 1.25px solid var(--ink); border-radius: 50%; background: var(--field); opacity: .75; transform: translate(-50%, -50%); pointer-events: none; }
 /* On top of everything, and see-through so the stops under it still show. */
 .dot.chosen { z-index: 3; width: 1.5rem; height: 1.5rem; border: 2px solid var(--ink); background: #ffd400; }
