@@ -18,9 +18,9 @@
   <div class="find">
     <button id="locate" type="button">Use my location</button>
     <form id="search" role="search">
-      <label class="sr" for="q">Search for a stop</label>
-      <input id="q" type="search" placeholder="Or search, e.g. Church & 24th" autocomplete="off" enterkeyhint="search">
-      <ul id="matches" hidden></ul>
+      <label class="sr" for="q">Search for an address, intersection or stop</label>
+      <input id="q" type="search" placeholder="Or an address or corner" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="matches" aria-autocomplete="list">
+      <ul id="matches" role="listbox" aria-label="Suggestions" hidden></ul>
     </form>
   </div>
 </header>
@@ -47,15 +47,26 @@
 </main>
 
 <footer>
-  <p>Your exact location stays on this device. The server only sees which stops you're looking at.</p>
+  <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening walking directions shares your location with Google.</p>
   <details>
     <summary>About the data</summary>
-    <p>Unofficial app, not affiliated with SFMTA. Schedules from SFMTA, live predictions from 511.org.</p>
+    <p>Unofficial app, not affiliated with SFMTA. Schedules from SFMTA, live predictions from 511.org, addresses from DataSF.</p>
     <p>Reproduced with permission granted by the City and County of San Francisco. The information has been provided by means of a nonexclusive, limited, and revocable license granted by the City and County of San Francisco.</p>
     <p>The City and County of San Francisco does not guarantee the accuracy, adequacy, completeness or usefulness of any information. The City and County of San Francisco provides this information "as is," without warranty of any kind, express or implied, including but not limited to warranties of merchantability or fitness for a particular purpose, and assumes no responsibility for anyone's use of the information.</p>
     <p>The SFMTA and its employees, officers, directors and agents shall not be liable for damages of any kind arising from the use of the data or this app.</p>
   </details>
 </footer>
+<dialog id="walk" aria-labelledby="walk-title">
+  <div class="walk-head">
+    <div>
+      <h2 id="walk-title"></h2>
+      <p id="walk-meta"></p>
+    </div>
+    <button id="walk-close" type="button">Close</button>
+  </div>
+  <div id="walk-map"></div>
+  <a id="walk-open" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+</dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -40,6 +40,16 @@ export function sortStops(stops, by) {
   return [...stops].sort(cmp);
 }
 
+/** Google Maps walking directions: an embeddable map, and a link to the full app. */
+export function walkingUrls(origin, stop, key) {
+  const from = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}`, to = `${stop.lat},${stop.lon}`;
+  return {
+    embed: key ? `https://www.google.com/maps/embed/v1/directions?${new URLSearchParams({ key, origin: from, destination: to, mode: 'walking', units: 'imperial' })}` : null,
+    // No origin here: the Maps app uses the phone's own, fresher position.
+    app: `https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', travelmode: 'walking', destination: to })}`,
+  };
+}
+
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
   .filter((w) => w && !['and', 'at', 'st', 'street', 'ave', 'avenue'].includes(w));
 
@@ -56,4 +66,14 @@ export function searchStops(stops, query, limit = 6) {
     if (out.length === limit) break;
   }
   return out;
+}
+
+/** Stops and places in one list. A corner that is also a stop's name is listed once. */
+export function mergeMatches(query, stops, places) {
+  const key = (name) => words(name).sort().join(' ');
+  const named = new Set(stops.map((s) => key(s.name)));
+  const extra = places.filter((p) => p.kind !== 'Corner' || !named.has(key(p.name)));
+  const near = stops.map(({ name, lat, lon }) => ({ kind: 'Stop', name, lat, lon }));
+  // "2300 mission" is an address; "24th & church" is more likely a stop
+  return /^\s*\d+\s+\S/.test(query) ? [...extra, ...near.slice(0, 2)] : [...near.slice(0, extra.length ? 4 : 6), ...extra.slice(0, 4)];
 }

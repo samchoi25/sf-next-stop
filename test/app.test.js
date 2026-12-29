@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { serviceDay, activeServices, arrivalsFor } from '../server/arrivals.js';
 import { parseStopMonitoring, createLive } from '../server/live.js';
+import { buildPlaces, createSearch } from '../server/places.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -87,4 +88,51 @@ test('north/south lines take the direction their stop serves', () => {
   const live = new Map([['100', [{ route: 'N', dir: null, dest: 'X', t: at('2026-12-29T10:04:00-08:00') }]]]);
   const n = arrivalsFor(tt, ['100'], live, at('2026-12-29T10:02:00-08:00'))[100].filter((l) => l.route === 'N');
   assert.deepEqual(n.map((l) => [l.dir, l.times[0].live]), [[1, true]]);
+});
+test('walking map starts at the visitor and ends at the stop', () => {
+  const from = { lat: 37.76512345, lon: -122.41971234 }, to = { lat: 37.7, lon: -122.4 };
+  const { embed, app } = walkingUrls(from, to, 'k');
+  assert.deepEqual(Object.fromEntries(new URL(embed).searchParams),
+    { key: 'k', origin: '37.76512,-122.41971', destination: '37.7,-122.4', mode: 'walking', units: 'imperial' });
+  assert.equal(new URL(app).searchParams.get('destination'), '37.7,-122.4');
+  assert.equal(walkingUrls(from, to, '').embed, null);
+});
+
+const search = createSearch(buildPlaces(
+  `"address_number","street_name","street_type","latitude","longitude","complete_landmark_name"
+"2300","MISSION","ST","37.7601","-122.4193",
+"2304","MISSION","ST","37.7602","-122.4193",
+"230","MISSISSIPPI","ST","37.7633","-122.3949",
+"500","03RD","ST","37.7800","-122.3950",
+"500","03RD","AVE","37.7790","-122.4600",
+"100","OFARRELL","ST","37.7860","-122.4070",
+"1","THE EMBARCADERO",,"37.7930","-122.3920","Big, Tall Pier"
+"9","NOWHERE","ST",,,`,
+  `"cnn","st_name","st_type","the_geom"
+"1","MISSION","ST","POINT (-122.419 37.765)"
+"1","16TH","ST","POINT (-122.419 37.765)"
+"2","MISSION","ST","POINT (-122.41 37.75)"
+"2","101 OFF","RAMP","POINT (-122.41 37.75)"`,
+));
+const names = (q) => search(q).map((p) => p.name);
+test('address completion', () => {
+  assert.deepEqual(search('2300 mission'), [{ kind: 'Address', name: '2300 Mission St', lat: 37.7601, lon: -122.4193 }]);
+  assert.deepEqual(names('2300 Mission Street #4, San Francisco, CA 94110'), ['2300 Mission St']);
+  assert.deepEqual(names('500 3rd').sort(), ['500 3rd Ave', '500 3rd St']);
+  assert.deepEqual(names('500 third avenue'), ['500 3rd Ave']);
+  assert.deepEqual(names('23 miss'), ['2300 Mission St', '2304 Mission St', '230 Mississippi St']);
+  assert.deepEqual(names('2306 mission'), ['2304 Mission St'], 'closest door when the number does not exist');
+  assert.deepEqual(names("100 o'farrell"), ["100 O'Farrell St"]);
+  assert.deepEqual(names('1 embarcadero'), ['1 The Embarcadero']);
+  assert.deepEqual(names('tall pier'), ['Big, Tall Pier']);
+});
+test('intersections in any order and wording', () => {
+  for (const q of ['mission & 16th', 'Mission St and 16th St', 'mission/16', 'mission 16th']) assert.deepEqual(names(q), ['Mission St & 16th St'], q);
+  assert.deepEqual(names('16th at mission'), ['16th St & Mission St']);
+  for (const q of ['', '&', 'zz', '9 nowhere', '((((', '5 & 5 & 5']) assert.deepEqual(names(q), [], q);
+});
+test('stops and corners merge without duplicates', () => {
+  const stop = { name: 'Church St & 24th St', lat: 1, lon: 2 }, corner = { kind: 'Corner', name: '24th St & Church St' };
+  assert.deepEqual(mergeMatches('24th church', [stop], [corner]).map((m) => m.kind), ['Stop']);
+  assert.deepEqual(mergeMatches('24 church', [stop], [{ kind: 'Address', name: '24 Church St' }]).map((m) => m.kind), ['Address', 'Stop']);
 });

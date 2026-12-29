@@ -6,7 +6,8 @@ distance, soonest departure or stop name. Plain Node (20+), no dependencies.
     npm start        # http://localhost:8080
     npm test
 
-The first start downloads SFMTA's schedule into `data/`; it is rechecked twice a day.
+The first start downloads SFMTA's schedule and the city's address list into `data/`.
+The schedule is rechecked twice a day; addresses refresh on each deploy, or with `npm run data`.
 
 ## Live predictions
 
@@ -15,12 +16,18 @@ token at https://511.org/open-data/token and copy `.env.example` to `.env` with 
 The key allows 60 requests an hour, so the server makes one citywide request every
 65 seconds at most, shared by all visitors. Run only one machine per key.
 
+## Walking directions pop-up
+
+Set `GOOGLE_MAPS_EMBED_KEY` to a Google Maps Platform key to open walking routes in a
+pop-up. Browsers can see this key, so restrict it to the Maps Embed API and to your
+site's address. Without it, walk times link to Google Maps in a new tab.
+
 ## Deploy (Fly.io)
 
     fly auth login
     fly orgs list
     fly apps create sf-next-stop --org <org>   # not the setlistpicks org
-    fly secrets import < .env   # sends API_511_KEY without it landing in shell history
+    fly secrets import < .env   # sends the keys without them landing in shell history
     fly deploy --ha=false
 
 Browsers only share location over HTTPS (or localhost). Fly provides HTTPS.

@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -7,7 +7,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-let all = [], routes = {};
+let all = [], routes = {}, mapsKey = '';
 let origin = null;       // { lat, lon, label } ; label is null for GPS
 let near = [];
 let board = null;        // last arrivals response
@@ -27,6 +27,7 @@ async function loadStops() {
   if (!res.ok) throw new Error('stops');
   const d = await res.json();
   routes = d.routes;
+  mapsKey = d.mapsKey;
   all = d.stops.map(([code, name, lat, lon]) => ({ code, name, lat, lon }));
 }
 
@@ -95,8 +96,13 @@ function lineRow(line, now) {
 function stopRow(s, now) {
   const walk = walkMinutes(s.dist);
   const map = el('a', {
-    href: `https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${s.lat},${s.lon}`,
+    href: walkingUrls(origin, s).app,
     target: '_blank', rel: 'noopener noreferrer', textContent: `${walk} min walk`,
+    onclick: (e) => {
+      if (!mapsKey || e.metaKey || e.ctrlKey || e.shiftKey || !$('walk').showModal) return; // let the link work normally
+      e.preventDefault();
+      showWalk(s, walk);
+    },
   });
   map.setAttribute('aria-label', `${walk} min walk, directions to ${s.name}`);
   const row = el('li', { className: 'stop' },
@@ -106,6 +112,26 @@ function stopRow(s, now) {
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
   return row;
 }
+
+let walkCode = null;
+function showWalk(s, minutes) {
+  const urls = walkingUrls(origin, s, mapsKey);
+  walkCode = s.code;
+  $('walk-title').textContent = `Walk to ${s.name}`;
+  $('walk-meta').textContent = `About ${minutes} min, ${distanceText(s.dist)}`;
+  $('walk-open').href = urls.app;
+  $('walk-map').replaceChildren(el('iframe', { src: urls.embed, title: `Map of the walk to ${s.name}`, referrerPolicy: 'origin' }));
+  document.documentElement.classList.add('modal-open');
+  $('walk').showModal();
+}
+$('walk-close').addEventListener('click', () => $('walk').close());
+$('walk').addEventListener('click', (e) => { if (e.target === $('walk')) $('walk').close(); }); // backdrop
+$('walk').addEventListener('close', () => {
+  if ($('walk').open) return; // reopened before this event arrived
+  document.documentElement.classList.remove('modal-open');
+  $('walk-map').replaceChildren();
+  document.querySelector(`.stop[data-code="${walkCode}"] a`)?.focus({ preventScroll: true }); // the row may have been redrawn
+});
 
 function render() {
   $('controls').hidden = !origin;
@@ -121,7 +147,7 @@ function render() {
     if (!near.length) {
       const [closest] = nearby(all, origin, Infinity, 1);
       const far = metres(origin.lat, origin.lon, closest.lat, closest.lon);
-      status = `No stops in range. The closest is ${closest.name}, ${distanceText(far)} away.${far > 5000 ? ' This app only covers San Francisco, but you can search for a stop above.' : ''}`;
+      status = `No stops in range. The closest is ${closest.name}, ${distanceText(far)} away.${far > 5000 ? ' This app only covers San Francisco, but you can search for an address above.' : ''}`;
     } else if (!board) status = 'Loading departures…';
     else if (board.livePending) status = 'Showing scheduled times while live predictions load…';
     else if (!board.live) status = 'Live predictions are unavailable right now, so these are scheduled times.';
@@ -140,7 +166,7 @@ function render() {
 
 function locate() {
   if (!navigator.geolocation) {
-    $('where').textContent = "This browser can't share a location. Search for a stop instead.";
+    $('where').textContent = "This browser can't share a location. Search for an address instead.";
     return;
   }
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
@@ -155,36 +181,92 @@ function locate() {
     done();
     if (origin?.label === null) return; // keep the last good fix
     $('where').textContent = e.code === 1
-      ? 'Location is blocked. Allow it in your browser settings, or search for a stop.'
-      : "Couldn't find your location. Try again, or search for a stop.";
+      ? 'Location is blocked. Allow it in your browser settings, or search for an address.'
+      : "Couldn't find your location. Try again, or search for an address.";
   }, { enableHighAccuracy: true, timeout: 15_000, maximumAge: 15_000 });
 }
 
 function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  typing++;
   $('q').value = '';
-  $('matches').hidden = true;
+  $('q').blur(); // puts the phone keyboard away
+  options = [];
+  setOpen(false);
   setOrigin({ lat: s.lat, lon: s.lon, label: s.name });
 }
 
+let options = [], active = -1, typing = 0, pending = Promise.resolve();
+
+function showOptions(found, done) {
+  options = found;
+  active = -1;
+  const open = Boolean($('q').value.trim()) && (found.length > 0 || done);
+  $('matches').replaceChildren(...found.map((m, i) => {
+    const li = el('li', { id: `match-${i}`, onclick: () => choose(m) }, el('span', { textContent: m.name }), el('small', { textContent: m.kind }));
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', 'false');
+    return li;
+  }));
+  if (!found.length && done) $('matches').append(el('li', {}, el('p', { textContent: 'Nothing in San Francisco matches that. Try a street name.' })));
+  setOpen(open);
+}
+
+function setOpen(open) {
+  $('matches').hidden = !open;
+  $('q').setAttribute('aria-expanded', String(open));
+  if (!open) highlight(-1);
+}
+
+function highlight(i) {
+  active = i;
+  [...$('matches').querySelectorAll('[role=option]')].forEach((li, n) => {
+    li.setAttribute('aria-selected', String(n === i));
+    if (n === i) li.scrollIntoView({ block: 'nearest' });
+  });
+  if (i >= 0) $('q').setAttribute('aria-activedescendant', `match-${i}`);
+  else $('q').removeAttribute('aria-activedescendant');
+}
+
+/** Stops show at once; addresses join them when the server answers. */
 function suggest() {
-  const q = $('q').value;
-  const found = searchStops(all, q);
-  $('matches').hidden = !q.trim() || !all.length;
-  $('matches').replaceChildren(...(found.length
-    ? found.map((s) => el('li', {}, el('button', { type: 'button', textContent: s.name, onclick: () => choose(s) })))
-    : [el('li', {}, el('p', { textContent: 'No stop matches that. Try one street name.' }))]));
+  const q = $('q').value, mine = ++typing;
+  const stops = searchStops(all, q);
+  if (q.trim().length < 2) { pending = Promise.resolve(); return showOptions(mergeMatches(q, stops, []), false); }
+  showOptions(mergeMatches(q, stops, []), false);
+  pending = (async () => {
+    await new Promise((r) => setTimeout(r, 120));
+    if (mine !== typing) return;
+    let places = [];
+    try {
+      const res = await fetch('/api/places', { method: 'POST', body: q });
+      if (res.ok) ({ places } = await res.json());
+    } catch { /* offline: stops still work */ }
+    if (mine !== typing) return;
+    const was = options[active]?.name;
+    showOptions(mergeMatches(q, stops, places), true);
+    const again = was ? options.findIndex((m) => m.name === was) : -1;
+    if (again >= 0) highlight(again);
+  })();
 }
 
 $('locate').addEventListener('click', locate);
 $('q').addEventListener('input', suggest);
-$('search').addEventListener('submit', (e) => {
+$('search').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const [first] = searchStops(all, $('q').value);
-  if (first) choose(first);
+  if (active < 0) await pending; // Enter pressed before the addresses arrived
+  const pick = options[Math.max(active, 0)];
+  if (pick && $('q').value.trim()) choose(pick);
 });
-$('search').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('matches').hidden = true; });
-document.addEventListener('click', (e) => { if (!$('search').contains(e.target)) $('matches').hidden = true; });
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return setOpen(false);
+  if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !options.length) return;
+  e.preventDefault();
+  if ($('matches').hidden) setOpen(true);
+  const step = e.key === 'ArrowDown' ? 1 : -1, n = options.length;
+  highlight(active < 0 ? (step > 0 ? 0 : n - 1) : (active + step + n) % n);
+});
+document.addEventListener('click', (e) => { if (!$('search').contains(e.target)) setOpen(false); });
 
 const savedSort = store.get('sort'), savedRadius = store.get('radius');
 for (const r of document.querySelectorAll('[name=sort]')) {

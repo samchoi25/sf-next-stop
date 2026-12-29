@@ -6,11 +6,15 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { load, save, download } from './gtfs.js';
 import { arrivalsFor } from './arrivals.js';
+import { createSearch, downloadPlaces } from './places.js';
 import { createLive } from './live.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DATA_FILE = process.env.DATA_FILE || 'data/timetable.json.gz';
+const PLACES_FILE = process.env.PLACES_FILE || 'data/places.json.gz';
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+// Visible to browsers by design: restrict it to this site and the Maps Embed API.
+const MAPS_KEY = process.env.GOOGLE_MAPS_EMBED_KEY || '';
 const MAX_STOPS = 40;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -31,7 +35,7 @@ files.set('/', files.get('/index.html'));
 let tt, stopsAsset;
 function use(timetable) {
   tt = timetable;
-  stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes })), 'application/json', 'no-cache');
+  stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes, mapsKey: MAPS_KEY })), 'application/json', 'no-cache');
 }
 
 try {
@@ -57,6 +61,19 @@ async function refresh() {
 setTimeout(refresh, 30_000).unref();
 setInterval(refresh, 12 * 3600_000).unref();
 
+// Address search is a bonus: if its data can't load, the rest still works.
+let searchPlaces = () => [];
+(async () => {
+  let places;
+  try {
+    places = await load(PLACES_FILE);
+  } catch {
+    places = await downloadPlaces();
+    await save(PLACES_FILE, places);
+  }
+  searchPlaces = createSearch(places);
+})().catch((e) => console.error(`Address search is off: ${e.message}`));
+
 const live = createLive(process.env.API_511_KEY);
 
 function send(req, res, status, a) {
@@ -64,7 +81,7 @@ function send(req, res, status, a) {
     'Content-Type': a.type, 'Cache-Control': a.cache, Vary: 'Accept-Encoding',
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': 'geolocation=(self)',
-    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.google.com; frame-ancestors 'none'; base-uri 'none'",
   };
   if (a.etag) {
     headers.ETag = a.etag;
@@ -79,8 +96,22 @@ function send(req, res, status, a) {
 const json = (req, res, status, obj) =>
   send(req, res, status, { body: Buffer.from(JSON.stringify(obj)), type: 'application/json', cache: 'no-store' });
 
+async function readBody(req, max = 500) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > max) return null;
+  }
+  return body;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
+    // POST so that searches stay out of URLs, and so out of logs and history.
+    if (req.url === '/api/places' && req.method === 'POST') {
+      const q = await readBody(req);
+      return q === null ? json(req, res, 413, { error: 'Search is too long' }) : json(req, res, 200, { places: searchPlaces(q) });
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(req, res, 405, { error: 'Method not allowed' });
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/healthz') return json(req, res, 200, { ok: true });
