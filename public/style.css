@@ -101,11 +101,18 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 #map { width: min(60rem, calc(100vw - 1.5rem)); max-width: none; height: calc(100dvh - 1.5rem); max-height: none; padding: 0; border: 0; border-radius: .75rem; background: var(--bg); color: var(--ink); overflow: hidden; }
 #map[open] { display: flex; flex-direction: column; }
 #map::backdrop { background: rgb(0 0 0 / .55); }
-#map-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; }
-#map-zoom { position: relative; display: block; margin: auto; padding: 0; border: 0; background: none; cursor: zoom-in; outline-offset: -3px; }
-#map-zoom[aria-pressed=true] { cursor: zoom-out; }
-#map-img { display: block; width: 100%; height: auto; }
-#map-pin { position: absolute; width: 1.1rem; height: 1.1rem; margin: -.55rem 0 0 -.55rem; border: 3px solid #fff; border-radius: 50%; background: #d6006d; box-shadow: 0 0 0 2px #d6006d, 0 1px 6px rgb(0 0 0 / .5); }
+.map-view { overflow: hidden; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+.map-view img { display: block; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none; }
+.map-view.zoomed { touch-action: none; cursor: grab; }
+.map-view.zoomed:active { cursor: grabbing; }
+#map-zoom { position: relative; flex: 1; min-height: 0; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; touch-action: none; outline-offset: -3px; }
+#map-zoom.zoomed { cursor: grab; }
+#map-zoom.pick { cursor: pointer; }
+#map-zoom:focus-visible { outline: none; }
+#map-zoom:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 2; border: 3px solid var(--accent); pointer-events: none; }
+#map-out { position: absolute; left: 50%; bottom: 1rem; transform: translateX(-50%); min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--field); font-weight: 600; box-shadow: 0 2px 10px rgb(0 0 0 / .2); cursor: pointer; }
+
+
 
 #lines h2, #alerts h2 { margin: 1.4rem 0 .3rem; font-size: 1.125rem; line-height: 1.25; }
 #lines .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); column-gap: 1.5rem; }
@@ -137,9 +144,8 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 .at-stop { margin: .5rem 0 .4rem; padding: .35rem .75rem; }
 
 #area { position: relative; flex: 1 0 100%; }
-#area-map { position: relative; height: 12rem; overflow: hidden; margin-bottom: .25rem; border: 1px solid var(--line); border-radius: .5rem; cursor: pointer; touch-action: manipulation; }
+#area-map { position: relative; height: 12rem; overflow: hidden; margin-bottom: .25rem; border: 1px solid var(--line); border-radius: .5rem; cursor: pointer; }
 #area.shut #area-map { display: none; }
-#area-img { display: block; width: 100%; height: 100%; }
 #area-toggle { position: absolute; top: .4rem; right: .4rem; min-height: 2.25rem; padding: 0 .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--field); font-size: .875rem; font-weight: 600; cursor: pointer; }
 #area.shut #area-toggle { position: static; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); }
 #area-name { position: absolute; left: .4rem; bottom: .4rem; max-width: calc(100% - .8rem); padding: .2rem .6rem; border-radius: .35rem; background: var(--ink); color: var(--bg); font-size: .875rem; font-weight: 600; pointer-events: none; }

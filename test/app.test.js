@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } f
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, closestStops, closestByLine, stopsForLines, favoriteStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, favoriteStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -268,4 +268,13 @@ test('favorites: a starred stop has every line, a starred line only itself', () 
   assert.deepEqual([a.code, a.whole, a.lines.length, a.idle], ['1', true, 2, []]);
   assert.equal(got(['1', '1|14|0']).length, 1, 'a stop and its line are one entry');
   assert.deepEqual(got(['1|14|0'], () => undefined)[0].idle, [], 'nothing is called idle before times load');
+});
+
+test('zooming keeps the point under the fingers still, within limits', () => {
+  const v = { x: 100, y: 50, w: 400, h: 200 }, z = zoomView(v, 2, 0.25, 0.75, 50, 400);
+  assert.deepEqual([z.w, z.h], [200, 100]);
+  assert.equal(z.x + 0.25 * z.w, v.x + 0.25 * v.w);
+  assert.equal(z.y + 0.75 * z.h, v.y + 0.75 * v.h);
+  assert.equal(zoomView(v, 100, 0.5, 0.5, 50, 400).w, 50);
+  assert.deepEqual(zoomView(v, 0.1, 0.5, 0.5, 50, 400), v);
 });

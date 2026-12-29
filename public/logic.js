@@ -104,6 +104,15 @@ export function mapCrop(frame, origin, radius, w, h, maxScale = 1.7) {
   return { x: round(c.x - w / scale / 2), y: round(c.y - h / scale / 2), w: round(w / scale), h: round(h / scale) };
 }
 
+/**
+ * Zooms a map view { x, y, w, h } by `factor`, keeping the point at (fx, fy), as
+ * fractions of the view, where it is. Width stays between `min` and `max`.
+ */
+export function zoomView(v, factor, fx, fy, min, max) {
+  const w = Math.min(max, Math.max(min, v.w / factor)), h = v.h * (w / v.w);
+  return { x: v.x + fx * (v.w - w), y: v.y + fy * (v.h - h), w, h };
+}
+
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
   .filter((w) => w && !['and', 'at', 'st', 'street', 'ave', 'avenue'].includes(w));
 

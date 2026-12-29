@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -276,7 +276,130 @@ function stopRow(s, now, alerts) {
 
 // The close-up map: a crop of the same image around the origin, with the stops in
 // the list marked. `chosen` was tapped and stays; `pointed` follows the mouse.
-let chosen = null, pointed = null, crop = null;
+let chosen = null, pointed = null;
+
+const MAX_SCALE = 4; // pixels per map unit
+/**
+ * Makes a box showing the map image zoomable: pinch, wheel, and drag once zoomed.
+ * `home` is the view it starts from and the furthest out it goes. While moving, the
+ * drawn picture is just stretched; when it settles, that part is drawn again, sharp.
+ */
+function mapViewer(box, { layer, always = false, changed = () => {} }) {
+  let img = box.querySelector('img'), home = null, view = null, drawn = null, dots = [], timer = 0, job = 0;
+  const zoomed = () => Boolean(view) && view.w < home.w * 0.999;
+
+  function paint() {
+    if (drawn) img.style.transform = `translate(${((drawn.x - view.x) / view.w) * 100}%, ${((drawn.y - view.y) / view.h) * 100}%) scale(${drawn.w / view.w})`;
+    for (const { node, p } of dots) {
+      node.style.left = `${((p.x - view.x) / view.w) * 100}%`;
+      node.style.top = `${((p.y - view.y) / view.h) * 100}%`;
+    }
+    box.classList.toggle('zoomed', zoomed());
+    changed(zoomed());
+  }
+  async function draw() {
+    const mine = ++job, v = view, next = new Image(), n = (x) => Math.round(x * 100) / 100;
+    next.alt = img.alt;
+    next.draggable = false;
+    // An SVG view draws only this part, so phones never hold the whole city zoomed in.
+    next.src = `/map.svg#svgView(viewBox(${n(v.x)},${n(v.y)},${n(v.w)},${n(v.h)}))`;
+    await next.decode();
+    if (mine !== job) return;
+    img.replaceWith(next);
+    img = next;
+    drawn = v;
+    paint();
+  }
+  function go(next) {
+    const half = [next.w / 2, next.h / 2];
+    const keep = (at, h, size) => Math.min(size, Math.max(0, at + h)) - h; // the middle stays on the map
+    view = next.w >= home.w * 0.999 ? home : { ...next, x: keep(next.x, half[0], mapFrame.width), y: keep(next.y, half[1], mapFrame.height) };
+    paint();
+    clearTimeout(timer);
+    timer = setTimeout(() => draw().catch(() => {}), 160);
+  }
+  const at = (x, y) => { const b = box.getBoundingClientRect(); return [(x - b.left) / b.width, (y - b.top) / b.height]; };
+  const zoom = (factor, x, y) => go(zoomView(view, factor, ...at(x, y), Math.min(home.w, box.clientWidth / MAX_SCALE), home.w));
+  const pan = (dx, dy) => go({ ...view, x: view.x - (dx / box.clientWidth) * view.w, y: view.y - (dy / box.clientHeight) * view.h });
+
+  box.addEventListener('wheel', (e) => {
+    if (!view) return;
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+    if (!always && dy >= 0 && !zoomed()) return; // already zoomed out: scroll the page
+    e.preventDefault();
+    zoom(Math.exp(-Math.max(-150, Math.min(150, dy)) * (e.ctrlKey ? 0.01 : 0.003)), e.clientX, e.clientY); // ctrl: a trackpad pinch
+  }, { passive: false });
+
+  let last = null, moved = 0;
+  const touches = (e) => {
+    const t = [...e.touches].slice(0, 2), x = t.reduce((a, b) => a + b.clientX, 0) / t.length, y = t.reduce((a, b) => a + b.clientY, 0) / t.length;
+    return { n: t.length, x, y, gap: t.length === 2 ? Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) : 0 };
+  };
+  const fingers = (e) => { last = e.touches.length ? touches(e) : null; };
+  box.addEventListener('touchstart', (e) => { if (e.touches.length === 1) moved = 0; fingers(e); }, { passive: true });
+  box.addEventListener('touchend', fingers);
+  box.addEventListener('touchcancel', fingers);
+  box.addEventListener('touchmove', (e) => {
+    if (!view || !last) return;
+    const now = touches(e);
+    if (now.n === 1 && !always && !zoomed()) return; // one finger scrolls the page until the map is zoomed
+    if (e.cancelable) e.preventDefault();
+    moved += Math.hypot(now.x - last.x, now.y - last.y) + Math.abs(now.gap - last.gap);
+    if (now.n === last.n) {
+      if (zoomed()) pan(now.x - last.x, now.y - last.y);
+      if (now.gap && last.gap) zoom(now.gap / last.gap, now.x, now.y);
+    }
+    last = now;
+  }, { passive: false });
+  // Safari reports a trackpad pinch this way. On its phones the touches above cover it.
+  let pinch = 1;
+  box.addEventListener('gesturestart', (e) => { e.preventDefault(); pinch = 1; });
+  box.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+    if (last || !view) return;
+    zoom(e.scale / pinch, e.clientX, e.clientY);
+    pinch = e.scale;
+  });
+
+  box.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button || !view) return;
+    moved = 0;
+    let { clientX: x, clientY: y } = e;
+    const move = (m) => {
+      moved += Math.hypot(m.clientX - x, m.clientY - y);
+      if (zoomed()) pan(m.clientX - x, m.clientY - y);
+      ({ clientX: x, clientY: y } = m);
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  });
+  box.addEventListener('click', (e) => { // the end of a drag or pinch is not a tap
+    if (e.detail && moved > 8) { e.stopImmediatePropagation(); e.preventDefault(); }
+    moved = 0;
+  }, true);
+
+  return {
+    get view() { return view; },
+    zoom, pan, zoomed,
+    dots(list) { dots = list; layer.replaceChildren(...list.map((d) => d.node)); if (view) paint(); },
+    /** Sets the starting view. A map someone has zoomed stays put unless `reset`. */
+    home(next, alt, reset = true) {
+      const same = home && ['x', 'y', 'w', 'h'].every((k) => home[k] === next[k]);
+      if (alt) img.alt = alt;
+      const held = zoomed() && !reset;
+      home = next;
+      if ((same || held) && !reset) return paint();
+      view = next;
+      paint();
+      clearTimeout(timer);
+      return draw();
+    },
+  };
+}
+const areaView = mapViewer($('area-map'), { layer: $('area-dots') });
+let areaKey = '';
 
 function drawArea() {
   const box = $('area-map'), shut = store.get('map') === 'hidden';
@@ -285,22 +408,17 @@ function drawArea() {
   $('area-toggle').textContent = shut ? 'Show map' : 'Hide map';
   $('area-toggle').setAttribute('aria-expanded', String(!shut));
   if ($('area').hidden || shut || !box.clientWidth) return markStop(); // the list still shows the choice
-  crop = mapCrop(mapFrame, origin, Number($('radius').value), box.clientWidth, box.clientHeight);
-  // An SVG view draws only this part, so phones never hold the whole city zoomed in.
-  const src = `/map.svg#svgView(viewBox(${crop.x},${crop.y},${crop.w},${crop.h}))`;
-  if ($('area-img').getAttribute('src') !== src) $('area-img').src = src;
-  $('area-img').alt = `Map of the stops near ${origin.label ?? 'you'}`;
-  const dot = (place, kind) => {
-    const p = onMap(mapFrame, place), d = el('span', { className: `dot ${kind}` });
-    d.style.left = `${((p.x - crop.x) / crop.w) * 100}%`;
-    d.style.top = `${((p.y - crop.y) / crop.h) * 100}%`;
-    return d;
-  };
-  $('area-dots').replaceChildren(...mapped.map((s) => {
+  const home = mapCrop(mapFrame, origin, Number($('radius').value), box.clientWidth, box.clientHeight);
+  // Walking around shouldn't undo a zoom, but a new place, distance or size does.
+  const key = [origin.label, $('radius').value, box.clientWidth].join('|');
+  areaView.home(home, `Map of the stops near ${origin.label ?? 'you'}`, key !== areaKey)?.catch(() => {});
+  areaKey = key;
+  const dot = (place, kind) => ({ node: el('span', { className: `dot ${kind}` }), p: onMap(mapFrame, place) });
+  areaView.dots([...mapped.map((s) => {
     const d = dot(s, '');
-    d.dataset.code = s.code;
+    d.node.dataset.code = s.code;
     return d;
-  }), dot(origin, 'you'));
+  }), dot(origin, 'you')]);
   markStop();
 }
 
@@ -330,6 +448,8 @@ $('stops').addEventListener('pointerover', (e) => {
 });
 $('stops').addEventListener('pointerleave', () => { pointed = null; markStop(); });
 $('area-map').addEventListener('click', (e) => {
+  const crop = areaView.view;
+  if (!crop) return;
   const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
   const [hit] = mapped.map((s) => {
     const p = onMap(mapFrame, s);
@@ -343,46 +463,74 @@ $('area-map').addEventListener('click', (e) => {
 $('area-toggle').addEventListener('click', () => { store.set('map', store.get('map') === 'hidden' ? 'shown' : 'hidden'); drawArea(); });
 addEventListener('resize', () => { if (!location.hash) drawArea(); });
 
-// The fixed map image. It opens whole; a tap zooms to that spot, another zooms out.
-const ZOOMED = 1800;
-function sizeMap(zoomed, fx = 0.5, fy = 0.5) {
-  const box = $('map-scroll'), img = $('map-img');
-  const shape = img.naturalWidth / img.naturalHeight || 0.92;
-  const width = zoomed ? Math.max(ZOOMED, box.clientWidth * 1.8) : Math.min(box.clientWidth, box.clientHeight * shape);
-  $('map-zoom').style.width = `${width}px`;
-  $('map-zoom').setAttribute('aria-pressed', String(zoomed));
-  $('map-zoom').setAttribute('aria-label', zoomed ? 'Zoom out' : 'Zoom in');
-  $('map-hint').textContent = zoomed ? 'Drag to look around. Tap to zoom out.' : 'Tap the map to zoom in.';
-  if (zoomed) box.scrollTo(fx * width - box.clientWidth / 2, (fy * width) / shape - box.clientHeight / 2);
+// The fixed map image. It opens whole. A tap zooms to that spot; once the stops are
+// far enough apart to pick one, tapping a stop moves the location there.
+const PICK_SCALE = 1.2, TAP_SCALE = 2; // pixels per map unit
+let mapView = null;
+mapView = mapViewer($('map-zoom'), { layer: $('map-dots'), always: true, changed(zoomed) {
+  const pick = canPick();
+  $('map-out').hidden = !zoomed;
+  $('map-zoom').classList.toggle('pick', pick);
+  const hint = pick ? 'Tap a stop to see departures there.' : 'Pinch, scroll or tap to zoom in.';
+  if ($('map-hint').textContent !== hint) $('map-hint').textContent = hint;
+} });
+function mapScale() { return mapView?.view ? $('map-zoom').clientWidth / mapView.view.w : 0; }
+function canPick() { return mapScale() >= PICK_SCALE; }
+/** The stop drawn at a point on the screen, if one is within a fingertip. */
+function stopAt(x, y) {
+  const r = $('map-zoom').getBoundingClientRect(), v = mapView.view, scale = mapScale();
+  let best = null, gap = 22;
+  for (const s of all) {
+    const p = onMap(mapFrame, s), d = Math.hypot((p.x - v.x) * scale - (x - r.left), (p.y - v.y) * scale - (y - r.top));
+    if (d < gap) { best = s; gap = d; }
+  }
+  return best;
+}
+function wholeMap(reset) {
+  const box = $('map-zoom'), scale = Math.min(box.clientWidth / mapFrame.width, box.clientHeight / mapFrame.height);
+  const w = box.clientWidth / scale, h = box.clientHeight / scale;
+  return mapView.home({ x: (mapFrame.width - w) / 2, y: (mapFrame.height - h) / 2, w, h }, '', reset);
 }
 $('map-show').addEventListener('click', async () => {
-  const pin = $('map-pin'), img = $('map-img');
-  const x = origin ? (origin.lon - mapFrame.west) * mapFrame.perLon : -1;
-  const y = origin ? (mapFrame.north - origin.lat) * mapFrame.perLat : -1;
-  pin.hidden = !(x >= 0 && x <= 1 && y >= 0 && y <= 1);
-  pin.style.left = `${x * 100}%`;
-  pin.style.top = `${y * 100}%`;
-  const stop = near.find((s) => s.code === chosen);
-  $('map-stop').hidden = !stop;
-  if (stop) {
-    const p = onMap(mapFrame, stop);
-    $('map-stop').style.left = `${(p.x / mapFrame.width) * 100}%`;
-    $('map-stop').style.top = `${(p.y / mapFrame.height) * 100}%`;
+  const stop = mapped.find((s) => s.code === chosen), dots = [];
+  if (stop) dots.push({ node: el('span', { className: 'dot chosen' }), p: onMap(mapFrame, stop) });
+  if (origin) {
+    const p = onMap(mapFrame, origin);
+    if (p.x >= 0 && p.y >= 0 && p.x <= mapFrame.width && p.y <= mapFrame.height) dots.push({ node: el('span', { className: 'dot you' }), p });
   }
   document.documentElement.classList.add('modal-open');
   $('map').showModal();
-  img.src = '/map.svg';
-  try { await img.decode(); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; return; }
-  sizeMap(false);
+  mapView.dots(dots);
+  try { await wholeMap(true); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; }
 });
 $('map-zoom').addEventListener('click', (e) => {
   const r = $('map-zoom').getBoundingClientRect(), byKey = e.detail === 0;
-  sizeMap($('map-zoom').getAttribute('aria-pressed') !== 'true', byKey ? 0.5 : (e.clientX - r.left) / r.width, byKey ? 0.5 : (e.clientY - r.top) / r.height);
+  const x = byKey ? r.left + r.width / 2 : e.clientX, y = byKey ? r.top + r.height / 2 : e.clientY;
+  if (!mapView.view) return;
+  if (!canPick()) return mapView.zoom(TAP_SCALE / mapScale(), x, y);
+  const stop = stopAt(x, y);
+  if (!stop) return;
+  $('map').close();
+  choose(stop);
+  if (location.hash) goNearby();
+  scrollTo(0, 0);
+});
+$('map-zoom').addEventListener('pointermove', (e) => { // names the stop under the mouse
+  if (e.pointerType === 'mouse' && !e.buttons) $('map-zoom').title = canPick() ? stopAt(e.clientX, e.clientY)?.name ?? '' : '';
+});
+$('map-out').addEventListener('click', () => { wholeMap(true).catch(() => {}); $('map-zoom').focus({ preventScroll: true }); });
+$('map-zoom').addEventListener('keydown', (e) => {
+  const r = $('map-zoom').getBoundingClientRect(), step = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
+  const factor = { '+': 1.5, '=': 1.5, '-': 1 / 1.5 }[e.key];
+  if (e.metaKey || e.ctrlKey || (!step && !factor)) return;
+  e.preventDefault();
+  if (factor) mapView.zoom(factor, r.left + r.width / 2, r.top + r.height / 2);
+  else if (mapView.zoomed()) mapView.pan(...step);
 });
 $('map-close').addEventListener('click', () => $('map').close());
 $('map').addEventListener('click', (e) => { if (e.target === $('map')) $('map').close(); });
 $('map').addEventListener('close', () => document.documentElement.classList.remove('modal-open'));
-addEventListener('resize', () => { if ($('map').open && $('map-zoom').getAttribute('aria-pressed') !== 'true') sizeMap(false); });
+addEventListener('resize', () => { if ($('map').open) wholeMap(true).catch(() => {}); });
 
 let walkCode = null;
 function showWalk(s, minutes) {
@@ -550,7 +698,7 @@ function suggest() {
   })();
 }
 
-$('locate').addEventListener('click', locate);
+$('locate').addEventListener('click', () => { areaKey = ''; locate(); }); // brings the map back to you
 $('q').addEventListener('input', suggest);
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
