@@ -40,13 +40,17 @@ export function sortStops(stops, by) {
   return [...stops].sort(cmp);
 }
 
-/** Google Maps walking directions: an embeddable map, and a link to the full app. */
+/**
+ * Walking directions in either maps app, plus an embeddable map when there's a key.
+ * From a searched address we pass the start; from GPS the app uses its own, fresher fix.
+ */
 export function walkingUrls(origin, stop, key) {
   const from = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}`, to = `${stop.lat},${stop.lon}`;
+  const searched = Boolean(origin.label);
   return {
+    apple: `https://maps.apple.com/?${new URLSearchParams({ ...(searched && { saddr: from }), daddr: to, dirflg: 'w' })}`,
+    google: `https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', travelmode: 'walking', ...(searched && { origin: from }), destination: to })}`,
     embed: key ? `https://www.google.com/maps/embed/v1/directions?${new URLSearchParams({ key, origin: from, destination: to, mode: 'walking', units: 'imperial' })}` : null,
-    // No origin here: the Maps app uses the phone's own, fresher position.
-    app: `https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', travelmode: 'walking', destination: to })}`,
   };
 }
 

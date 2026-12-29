@@ -87,7 +87,7 @@ export function createLive(key, { fetchImpl = fetch, log = console.error } = {})
         inFlight = poll().finally(() => { inFlight = null; });
       }
       const fresh = () => data && Date.now() - fetchedAt < STALE_MS;
-      if (!fresh() && inFlight) await Promise.race([inFlight, new Promise((r) => setTimeout(r, 5000))]);
+      if (!fresh() && inFlight) await Promise.race([inFlight, new Promise((r) => setTimeout(r, 1000))]); // then show the timetable while it loads
       return fresh() ? data : null;
     },
   };

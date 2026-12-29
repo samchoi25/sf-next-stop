@@ -47,7 +47,7 @@
 </main>
 
 <footer>
-  <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening walking directions shares your location with Google.</p>
+  <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
   <details>
     <summary>About the data</summary>
     <p>Unofficial app, not affiliated with SFMTA. Schedules from SFMTA, live predictions from 511.org, addresses from DataSF.</p>
@@ -65,7 +65,10 @@
     <button id="walk-close" type="button">Close</button>
   </div>
   <div id="walk-map"></div>
-  <a id="walk-open" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+  <div class="walk-apps">
+    <a id="walk-apple" target="_blank" rel="noopener noreferrer">Apple Maps</a>
+    <a id="walk-google" target="_blank" rel="noopener noreferrer">Google Maps</a>
+  </div>
 </dialog>
 <script type="module" src="/app.js"></script>
 </body>

@@ -96,15 +96,15 @@ function lineRow(line, now) {
 function stopRow(s, now) {
   const walk = walkMinutes(s.dist);
   const map = el('a', {
-    href: walkingUrls(origin, s).app,
+    href: walkingUrls(origin, s).google,
     target: '_blank', rel: 'noopener noreferrer', textContent: `${walk} min walk`,
     onclick: (e) => {
-      if (!mapsKey || e.metaKey || e.ctrlKey || e.shiftKey || !$('walk').showModal) return; // let the link work normally
+      if (e.metaKey || e.ctrlKey || e.shiftKey || !$('walk').showModal) return; // let the link work normally
       e.preventDefault();
       showWalk(s, walk);
     },
   });
-  map.setAttribute('aria-label', `${walk} min walk, directions to ${s.name}`);
+  map.setAttribute('aria-label', `${walk} min walk, choose a maps app for directions to ${s.name}`);
   const row = el('li', { className: 'stop' },
     el('h2', { textContent: s.name }),
     el('p', { className: 'meta' }, `${distanceText(s.dist)}, `, map, `, stop ${s.code}`));
@@ -119,13 +119,17 @@ function showWalk(s, minutes) {
   walkCode = s.code;
   $('walk-title').textContent = `Walk to ${s.name}`;
   $('walk-meta').textContent = `About ${minutes} min, ${distanceText(s.dist)}`;
-  $('walk-open').href = urls.app;
-  $('walk-map').replaceChildren(el('iframe', { src: urls.embed, title: `Map of the walk to ${s.name}`, referrerPolicy: 'origin' }));
+  $('walk-apple').href = urls.apple;
+  $('walk-google').href = urls.google;
+  $('walk').classList.toggle('has-map', Boolean(urls.embed));
+  if (urls.embed) $('walk-map').replaceChildren(el('iframe', { src: urls.embed, title: `Map of the walk to ${s.name}`, referrerPolicy: 'origin' }));
   document.documentElement.classList.add('modal-open');
   $('walk').showModal();
 }
 $('walk-close').addEventListener('click', () => $('walk').close());
-$('walk').addEventListener('click', (e) => { if (e.target === $('walk')) $('walk').close(); }); // backdrop
+$('walk').addEventListener('click', (e) => { // the backdrop, or once a maps app has been chosen
+  if (e.target === $('walk') || e.target.closest('.walk-apps a')) $('walk').close();
+});
 $('walk').addEventListener('close', () => {
   if ($('walk').open) return; // reopened before this event arrived
   document.documentElement.classList.remove('modal-open');

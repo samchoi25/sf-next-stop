@@ -89,13 +89,17 @@ test('north/south lines take the direction their stop serves', () => {
   const n = arrivalsFor(tt, ['100'], live, at('2026-12-29T10:02:00-08:00'))[100].filter((l) => l.route === 'N');
   assert.deepEqual(n.map((l) => [l.dir, l.times[0].live]), [[1, true]]);
 });
-test('walking map starts at the visitor and ends at the stop', () => {
-  const from = { lat: 37.76512345, lon: -122.41971234 }, to = { lat: 37.7, lon: -122.4 };
-  const { embed, app } = walkingUrls(from, to, 'k');
-  assert.deepEqual(Object.fromEntries(new URL(embed).searchParams),
-    { key: 'k', origin: '37.76512,-122.41971', destination: '37.7,-122.4', mode: 'walking', units: 'imperial' });
-  assert.equal(new URL(app).searchParams.get('destination'), '37.7,-122.4');
-  assert.equal(walkingUrls(from, to, '').embed, null);
+test('walking directions for Apple Maps, Google Maps and the embedded map', () => {
+  const gps = { lat: 37.76512345, lon: -122.41971234, label: null }, to = { lat: 37.7, lon: -122.4 };
+  const params = (u) => Object.fromEntries(new URL(u).searchParams);
+  const a = walkingUrls(gps, to, '');
+  assert.deepEqual(params(a.apple), { daddr: '37.7,-122.4', dirflg: 'w' });
+  assert.deepEqual(params(a.google), { api: '1', travelmode: 'walking', destination: '37.7,-122.4' });
+  assert.equal(a.embed, null);
+  const b = walkingUrls({ ...gps, label: '2300 Mission St' }, to, 'k');
+  assert.equal(params(b.apple).saddr, '37.76512,-122.41971');
+  assert.equal(params(b.google).origin, '37.76512,-122.41971');
+  assert.deepEqual(params(b.embed), { key: 'k', origin: '37.76512,-122.41971', destination: '37.7,-122.4', mode: 'walking', units: 'imperial' });
 });
 
 const search = createSearch(buildPlaces(
