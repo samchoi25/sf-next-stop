@@ -41,6 +41,20 @@ export function sortStops(stops, by) {
 }
 
 /**
+ * Stops split into Inbound, Outbound and Nothing due, nearest first in each. A stop
+ * served both ways is in both groups, each time with only that direction's lines.
+ */
+export function byDirection(stops) {
+  const near = sortStops(stops, 'distance');
+  const going = (test) => near.map((s) => ({ ...s, lines: s.lines.filter(test) })).filter((s) => s.lines.length);
+  return [
+    ['Inbound', going((l) => l.dir === 1)],
+    ['Outbound', going((l) => l.dir !== 1)],
+    ['Nothing due', near.filter((s) => !s.lines.length)],
+  ].filter(([, list]) => list.length);
+}
+
+/**
  * Walking directions in either maps app, plus an embeddable map when there's a key.
  * From a searched address we pass the start; from GPS the app uses its own, fresher fix.
  */
@@ -114,4 +128,22 @@ export function groupLines(lines) {
   for (const l of lines) groups[of(l)].push(l);
   for (const g of Object.values(groups)) g.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   return Object.entries(groups).filter(([, g]) => g.length);
+}
+
+/** A line at a stop, as favorites and open rows are keyed. A stop alone is just its code. */
+export const lineKey = (code, line) => `${code}|${line.route}|${line.dir}`;
+
+/**
+ * The favorites as stops to show, in the order they were starred. A starred stop has
+ * all its lines; otherwise only its starred ones, with those not due soon in `idle`.
+ */
+export function favoriteStops(favorites, stopOf, linesAt) {
+  const favs = new Set(favorites), codes = [...new Set([...favs].map((k) => k.split('|')[0]))];
+  return codes.filter((c) => stopOf(c)).map((code) => {
+    const whole = favs.has(code), due = linesAt(code);
+    const lines = (due ?? []).filter((l) => whole || favs.has(lineKey(code, l)));
+    const here = new Set(lines.map((l) => lineKey(code, l)));
+    const idle = due ? [...favs].filter((k) => k.startsWith(`${code}|`) && !here.has(k)).map((k) => ({ route: k.split('|')[1], dir: Number(k.split('|')[2]) })) : [];
+    return { ...stopOf(code), whole, known: Boolean(due), lines, idle };
+  });
 }

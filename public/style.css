@@ -39,7 +39,7 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 #matches p { padding: .7rem .8rem; color: var(--soft); }
 
 .controls { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .5rem; padding: .25rem 0; background: var(--bg); border-bottom: 1px solid var(--line); }
-.sort { display: flex; gap: 1rem; min-width: 0; }
+.sort { display: flex; gap: .9rem; min-width: 0; }
 .sort label { position: relative; cursor: pointer; }
 .sort input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .sort span { display: flex; align-items: center; min-height: 2.75rem; color: var(--soft); white-space: nowrap; border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
@@ -105,7 +105,7 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 #map-img { display: block; width: 100%; height: auto; }
 #map-pin { position: absolute; width: 1.1rem; height: 1.1rem; margin: -.55rem 0 0 -.55rem; border: 3px solid #fff; border-radius: 50%; background: #d6006d; box-shadow: 0 0 0 2px #d6006d, 0 1px 6px rgb(0 0 0 / .5); }
 
-#lines h2 { margin: 1.4rem 0 .3rem; font-size: 1.125rem; line-height: 1.25; }
+#lines h2, #alerts h2 { margin: 1.4rem 0 .3rem; font-size: 1.125rem; line-height: 1.25; }
 #lines .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); column-gap: 1.5rem; }
 #lines .grid a { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: center; gap: .75rem; min-height: 3rem; color: inherit; line-height: 1.2; text-decoration: none; }
 #lines .grid a:hover .long-name { text-decoration: underline; text-underline-offset: .15em; }
@@ -150,6 +150,23 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 @media (hover: hover) { .stop h2 button:hover { text-decoration: underline; text-underline-offset: .15em; } }
 /* A short window can't spare the room for a map that stays put. */
 @media (max-height: 36rem) { .controls { position: static; } .stop { scroll-margin-top: 1rem; } }
+
+#alerts .alerts { margin-top: .5rem; }
+#alerts .alerts li { padding: .5rem 0; }
+
+.group h2 { margin-top: 1.5rem; padding-bottom: .35rem; border-bottom: 2px solid var(--ink); font-size: 1.375rem; line-height: 1.25; }
+
+.stop-head, .line-row { display: grid; grid-template-columns: minmax(0, 1fr) 2.5rem; column-gap: .1rem; align-items: center; }
+.stop-head { align-items: start; }
+.star { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; background: none; cursor: pointer; }
+.stop-head .star { margin: -.65rem 0; }
+.star svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: var(--soft); stroke-width: 1.75; stroke-linejoin: round; }
+.star[aria-pressed=true] svg { fill: #f2b600; stroke: var(--ink); }
+@media (hover: hover) { .star:hover svg { stroke: var(--ink); } }
+.line.idle { grid-template-columns: 3.25rem minmax(0, 1fr); cursor: default; }
+.line.idle::after { content: none; }
+
+@media (max-width: 26rem) { .controls { column-gap: .25rem; } .sort { gap: .6rem; } .sort span, .controls select { font-size: .9375rem; } }
 
 footer { padding: 1.5rem 0 2.5rem; color: var(--soft); font-size: .875rem; }
 footer details { margin-top: .5rem; }

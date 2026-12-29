@@ -8,7 +8,7 @@ import { load, save, download, FORMAT } from './gtfs.js';
 import { arrivalsFor, stopsAhead, allLines, lineStops } from './arrivals.js';
 import { buildMap } from './map.js';
 import { createSearch, downloadPlaces } from './places.js';
-import { createLive, createAlerts, alertsFor } from './live.js';
+import { createLive, createAlerts, alertsFor, wideAlerts } from './live.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DATA_FILE = process.env.DATA_FILE || 'data/timetable.json.gz';
@@ -150,6 +150,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/map.svg' && mapAsset) return send(req, res, 200, mapAsset);
     if (url.pathname === '/api/lines') return json(req, res, 200, { lines: allLines(tt, (await live.get())?.byStop) });
+    if (url.pathname === '/api/alerts') {
+      const notices = await alerts.get();
+      return json(req, res, 200, { alerts: notices && wideAlerts(notices), pending: !notices && alerts.pending });
+    }
     if (url.pathname === '/api/line') {
       const route = url.searchParams.get('route') ?? '';
       if (!Object.hasOwn(tt.routes, route)) return json(req, res, 404, { error: 'No such line' });
@@ -157,7 +161,7 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       const directions = lineStops(tt, route, predictions?.byStop, now);
       const own = alertsFor(notices, [route], directions.flatMap((d) => d.stops.map((s) => s.code)), now)
-        .filter((a) => !a.routes.length || a.routes.includes(route)); // other lines share these stops
+        .filter((a) => a.routes.includes(route)); // other lines share these stops
       return json(req, res, 200, { now, directions, alerts: own });
     }
     if (url.pathname === '/api/ahead') {

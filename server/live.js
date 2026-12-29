@@ -83,25 +83,42 @@ export function parseAlerts(json) {
   });
 }
 
+const current = (alerts, now) => (alerts ?? []).filter((a) => !a.periods.length || a.periods.some(([from, to]) => from <= now && now <= to));
+
+/** What an alert covers. `general` ones are about the whole system, not a few lines. */
+function reach({ on }) {
+  const named = new Set(on.map(([, stop]) => stop).filter(Boolean));
+  const routes = [...new Set(on.map(([route]) => route).filter(Boolean))];
+  // More than a few stops means a stretch of the line, not a stop notice.
+  const wide = named.size === 0 || named.size > 6;
+  return { named, routes, wide, general: wide && (!routes.length || routes.length > 4) };
+}
+
+/** Every current alert wider than a stop or two, for the Alerts tab: lines first, then the system. */
+export function wideAlerts(alerts, now = Date.now()) {
+  const seen = new Set();
+  return current(alerts, now)
+    .map((a) => ({ id: a.id, text: a.text, detail: a.detail, ...reach(a) }))
+    .filter((a) => a.wide && !seen.has(a.text) && seen.add(a.text))
+    .sort((x, y) => x.general - y.general)
+    .map(({ id, text, detail, routes, general }) => ({ id, text, detail, routes, general }));
+}
+
 /**
  * Current alerts for the stops on the page. An alert that names stops counts only
- * if one of them is shown; one that names none counts by its line, or for everyone.
+ * if one of them is shown; one that names none counts by its line.
  */
 export function alertsFor(alerts, routes, stops, now = Date.now()) {
   const r = new Set(routes), s = new Set(stops);
-  return (alerts ?? [])
-    .filter((a) => !a.periods.length || a.periods.some(([from, to]) => from <= now && now <= to))
+  return current(alerts, now)
     .flatMap(({ id, text, detail, on }) => {
-      const named = new Set(on.map(([, stop]) => stop).filter(Boolean));
-      const lines = [...new Set(on.map(([route]) => route).filter(Boolean))];
-      // More than a few stops means a stretch of the line, not a stop notice.
-      const wide = named.size === 0 || named.size > 6;
+      const { named, routes: lines, wide, general } = reach({ on });
+      if (general) return []; // the Alerts tab has these
       // A stretch of a line matters only to riders of that line, not to others at its stops.
       const here = [...new Set(on.filter(([route, stop]) => s.has(stop) && (!wide || !route || r.has(route))).map(([, stop]) => stop))];
-      const shown = named.size ? here.length : !lines.length || lines.some((x) => r.has(x));
+      const shown = named.size ? here.length : lines.some((x) => r.has(x));
       return shown ? [{ id, text, detail, routes: lines, stops: here, wide }] : [];
-    })
-    .sort((x, y) => !x.routes.length - !y.routes.length); // citywide messages last
+    });
 }
 
 /** Fetches at most once per `every` ms, only when asked, and shares the answer. */

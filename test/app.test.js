@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { serviceDay, activeServices, arrivalsFor, stopsAhead, allLines, lineStops } from '../server/arrivals.js';
-import { parseStopMonitoring, createLive, parseAlerts, alertsFor } from '../server/live.js';
+import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } from '../server/live.js';
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, byDirection, favoriteStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -210,17 +210,21 @@ test('service alerts: only current ones, for the lines and stops shown', () => {
     alert('a', '27 stop closed', [['27', '100']]), alert('b', 'T delay', many, 0, 0, 'Door issue'), alert('c', 'Expired', [['27', '100']], 0, 50),
     alert('d', 'Later', [['27', '100']], 9e9), alert('e', 'Storm', [[undefined, undefined]]), alert('f', '', [['27', '100']]), { Id: 'g', Alert: null }] });
   const got = (r, s) => alertsFor(all, r, s, 100_000).map((a) => [a.id, a.stops.join()]);
-  assert.deepEqual(got(['27'], ['5']), [['e', '']], 'a notice for a stop that is not shown stays out');
-  assert.deepEqual(got([], ['100']), [['a', '100'], ['e', '']], 'a closed stop still warns when nothing is due there');
-  assert.deepEqual(got(['T'], ['5']), [['b', '5'], ['e', '']]);
-  assert.deepEqual(got(['T'], ['99']), [['e', '']], 'a delay elsewhere on the line stays out');
-  assert.deepEqual(got(['27'], ['5']), [['e', '']], 'nor does it show for other lines at its stops');
-  assert.deepEqual(alertsFor(all, ['T'], ['5', '100'], 100_000).map((a) => a.wide), [false, true, true]);
+  assert.deepEqual(got(['27'], ['5']), [], 'a notice for a stop that is not shown stays out');
+  assert.deepEqual(got([], ['100']), [['a', '100']], 'a closed stop still warns when nothing is due there');
+  assert.deepEqual(got(['T'], ['5']), [['b', '5']]);
+  assert.deepEqual(got(['T'], ['99']), [], 'a delay elsewhere on the line stays out');
+  assert.deepEqual(got(['27'], ['5']), [], 'nor does it show for other lines at its stops');
+  assert.deepEqual(alertsFor(all, ['T'], ['5', '100'], 100_000).map((a) => a.wide), [false, true]);
   assert.equal(alertsFor(all, ['T'], ['5'], 100_000)[0].detail, 'Door issue');
   const line = parseAlerts({ Entities: [alert('h', 'No J today', [['J', undefined]])] });
   assert.equal(alertsFor(line, ['J'], ['5'], 100_000).length, 1, 'an alert naming no stop follows its line');
   assert.equal(alertsFor(line, ['N'], ['5'], 100_000).length, 0);
   assert.deepEqual(alertsFor(null, ['T'], []), []);
+  assert.deepEqual(wideAlerts(all, 100_000).map((a) => [a.id, a.general]), [['b', false], ['e', true]], 'the Alerts tab leaves out stop notices');
+  const lifts = parseAlerts({ Entities: [alert('i', 'Elevators', ['J', 'K', 'L', 'M', 'N'].flatMap((l) => [[l, '1'], [l, '2'], [l, '3'], [l, '4'], [l, '5'], [l, '6'], [l, '7']]))] });
+  assert.equal(alertsFor(lifts, ['J'], ['1'], 100_000).length, 0, 'system-wide news stays in its tab');
+  assert.equal(wideAlerts(lifts, 100_000)[0].general, true);
   assert.throws(() => parseAlerts({ error: 1 }), /Unexpected/);
 });
 
@@ -236,4 +240,24 @@ test('close-up map keeps the search radius in view, centred on you', () => {
     assert.ok(343 / c.w <= 1.71 && Math.abs(343 / c.w - 192 / c.h) < 0.02);
   }
   assert.equal(mapCrop(frame, { lat: 40.7, lon: -74 }, 400, 343, 192), null);
+});
+
+test('direction sort: a stop served both ways is in both groups, with nothing lost', () => {
+  const l = (route, dir) => ({ route, dir, times: [{ t: 1 }] });
+  const stops = [{ code: 'far', dist: 9, lines: [l('1', 1)] }, { code: 'both', dist: 5, lines: [l('2', 0), l('3', 1)] }, { code: 'none', dist: 1, lines: [] }, { code: 'out', dist: 2, lines: [l('4', 0)] }];
+  const got = byDirection(stops).map(([title, list]) => [title, list.map((s) => `${s.code}:${s.lines.map((x) => x.route)}`)]);
+  assert.deepEqual(got, [['Inbound', ['both:3', 'far:1']], ['Outbound', ['out:4', 'both:2']], ['Nothing due', ['none:']]]);
+  assert.equal(stops[1].lines.length, 2, 'the original is untouched');
+  assert.deepEqual(byDirection([]), []);
+});
+
+test('favorites: a starred stop has every line, a starred line only itself', () => {
+  const stops = { 1: { code: '1', name: 'A' }, 2: { code: '2', name: 'B' } };
+  const due = { 1: [{ route: '14', dir: 0 }, { route: '49', dir: 0 }], 2: [{ route: '14', dir: 1 }, { route: '14', dir: 0 }] };
+  const got = (favs, at = (c) => due[c]) => favoriteStops(favs, (c) => stops[c], at);
+  const [b, a] = got(['2|14|1', '1', 'gone', '2|33|0']);
+  assert.deepEqual([b.code, b.whole, b.lines, b.idle], ['2', false, [{ route: '14', dir: 1 }], [{ route: '33', dir: 0 }]]);
+  assert.deepEqual([a.code, a.whole, a.lines.length, a.idle], ['1', true, 2, []]);
+  assert.equal(got(['1', '1|14|0']).length, 1, 'a stop and its line are one entry');
+  assert.deepEqual(got(['1|14|0'], () => undefined)[0].idle, [], 'nothing is called idle before times load');
 });

@@ -19,7 +19,9 @@
   </div>
   <nav aria-label="Browse">
     <a href="#" id="tab-nearby">Nearby</a>
+    <a href="#favorites" id="tab-favorites">Favorites</a>
     <a href="#lines" id="tab-lines">Lines</a>
+    <a href="#alerts" id="tab-alerts">Alerts</a>
   </nav>
 </header>
 
@@ -41,7 +43,8 @@
     <legend class="sr">Sort stops by</legend>
     <label><input type="radio" name="sort" value="distance" checked><span>Distance</span></label>
     <label><input type="radio" name="sort" value="soonest"><span>Soonest</span></label>
-    <label><input type="radio" name="sort" value="name"><span>Stop name</span></label>
+    <label><input type="radio" name="sort" value="name"><span>Name</span></label>
+    <label><input type="radio" name="sort" value="direction"><span>Direction</span></label>
   </fieldset>
   <label class="radius"><span class="sr">Show stops within</span>
     <select id="radius">
@@ -62,12 +65,18 @@
 
 <main>
   <p id="status" role="status"></p>
-  <div id="alerts"></div>
+  <div id="near-alerts"></div>
   <ol id="stops"></ol>
 </main>
 </div>
 
+<section id="favorites" aria-label="Favorites" hidden>
+  <p id="fav-status" class="note" role="status"></p>
+  <div id="fav-alerts"></div>
+  <ol id="fav-stops"></ol>
+</section>
 <section id="lines" aria-label="Lines" hidden></section>
+<section id="alerts" aria-label="Service alerts" hidden></section>
 
 <footer>
   <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
