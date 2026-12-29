@@ -6,7 +6,8 @@ distance, soonest departure or stop name. Plain Node (20+), no dependencies.
     npm start        # http://localhost:8080
     npm test
 
-The first start downloads SFMTA's schedule and the city's address list into `data/`.
+The first start downloads SFMTA's schedule and the city's address list into `data/`,
+and draws the map of every stop.
 The schedule is rechecked twice a day; addresses refresh on each deploy, or with `npm run data`.
 
 ## Live predictions

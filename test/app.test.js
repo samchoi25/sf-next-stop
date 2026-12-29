@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serviceDay, activeServices, arrivalsFor } from '../server/arrivals.js';
+import { serviceDay, activeServices, arrivalsFor, stopsAhead } from '../server/arrivals.js';
 import { parseStopMonitoring, createLive } from '../server/live.js';
 import { buildPlaces, createSearch } from '../server/places.js';
+import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
 import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches } from '../public/logic.js';
 
@@ -45,14 +46,14 @@ const visit = (o, call) => ({ MonitoringRef: '100', MonitoredVehicleJourney: { L
   MonitoredCall: { StopPointRef: '100', ExpectedArrivalTime: '2026-12-29T18:10:00Z', ExpectedDepartureTime: null, ...call } } });
 const feed = { ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [visit({}), visit({ DestinationRef: '100' }), visit({}, { ExpectedArrivalTime: null })] } } };
 test('511 feed: skips trips ending here and visits without a prediction', async () => {
-  assert.deepEqual((await parseStopMonitoring([JSON.stringify(feed)])).get('100'), [{ route: '38', dir: 1, dest: 'Downtown', t: at('2026-12-29T18:10:00Z') }]);
+  assert.deepEqual((await parseStopMonitoring([JSON.stringify(feed)])).byStop.get('100'), [{ route: '38', dir: 1, dest: 'Downtown', t: at('2026-12-29T18:10:00Z'), trip: '' }]);
 });
 test('511 is polled once for simultaneous visitors; failures fall back and hide the key', async () => {
   let calls = 0;
   const ok = createLive('k', { fetchImpl: async () => { calls++; return new Response('\uFEFF' + JSON.stringify(feed)); } });
   const [a] = await Promise.all([ok.get(), ok.get(), ok.get()]);
   assert.equal(calls, 1);
-  assert.equal(a.size, 1);
+  assert.equal(a.byStop.size, 1);
   const logs = [];
   const bad = createLive('sekrit', { fetchImpl: async () => new Response('', { status: 429 }), log: (m) => logs.push(m) });
   assert.equal(await bad.get(), null);
@@ -76,8 +77,8 @@ test('511 feed parses the same however it is chunked, and rejects bad feeds', as
   const tricky = JSON.stringify({ ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [
     visit({ DestinationName: 'A "}]{ \\\\' }), visit({ LineRef: 'T', DirectionRef: 'N' })] } } });
   const whole = await parseStopMonitoring([tricky]);
-  assert.equal(whole.get('100').length, 2);
-  assert.equal(whole.get('100')[1].dir, null);
+  assert.equal(whole.byStop.get('100').length, 2);
+  assert.equal(whole.byStop.get('100')[1].dir, null);
   for (let n = 1; n < 60; n++) {
     assert.deepEqual(await parseStopMonitoring(tricky.match(new RegExp(`[^]{1,${n}}`, 'g'))), whole);
   }
@@ -139,4 +140,45 @@ test('stops and corners merge without duplicates', () => {
   const stop = { name: 'Church St & 24th St', lat: 1, lon: 2 }, corner = { kind: 'Corner', name: '24th St & Church St' };
   assert.deepEqual(mergeMatches('24th church', [stop], [corner]).map((m) => m.kind), ['Stop']);
   assert.deepEqual(mergeMatches('24 church', [stop], [{ kind: 'Address', name: '24 Church St' }]).map((m) => m.kind), ['Address', 'Stop']);
+});
+
+const line = {
+  names: { 1: ['First', 0, 0], 2: ['Second', 0, 0], 3: ['Third', 0, 0], 4: ['Last', 0, 0] },
+  patterns: [['9', 0, 'Last', ['1', '2', '3', '4'], [0, 60, 180, 240]], ['9', 0, 'Third', ['1', '2', '3'], [0, 60, 180]]],
+  times: {
+    1: [[0, 'WK', [36000, 39600]], [1, 'WK', [37000]]],
+    2: [[0, 'WK', [36060, 39800]], [1, 'WK', [37060]]], // the later trip is slower
+    3: [[0, 'WK', [36180, 40100]]],
+  },
+};
+const ahead = (o, trips = null) => stopsAhead(line, trips, { stop: '1', route: '9', dir: 0, ...o }).map((s) => [s.name, s.t, s.live]);
+const day0 = at('2026-12-29T00:00:00-08:00');
+test('stops ahead of a scheduled trip use its own times and its own last stop', () => {
+  assert.deepEqual(ahead({ pattern: 0, t: day0 + 39600e3 }), [
+    ['Second', day0 + 39800e3, false], ['Third', day0 + 40100e3, false], ['Last', day0 + 40160e3, false]]);
+  assert.deepEqual(ahead({ pattern: 1, t: day0 + 37000e3 }).map((s) => s[0]), ['Second', 'Third']);
+  assert.deepEqual(ahead({ stop: '99', t: day0 }), []);
+  assert.deepEqual(ahead({ stop: '__proto__', t: day0 }), []);
+});
+test('stops ahead of a live vehicle come from its own predictions', () => {
+  const trips = new Map([['x', [{ stop: '3', t: 900 }, { stop: '1', t: 500 }, { stop: '2', t: 700 }]]]);
+  assert.deepEqual(ahead({ trip: 'x', t: 500 }, trips), [['Second', 700, true], ['Third', 900, true]]);
+  assert.deepEqual(ahead({ trip: 'gone', t: day0 }, trips).map((s) => s[0]), ['Second', 'Third', 'Last'], 'falls back to the usual route');
+});
+
+test('map: the pin frame agrees with where stops are drawn', () => {
+  const stops = [['1', 'A', 37.70, -122.50], ['2', 'B', 37.80, -122.38], ['3', 'C', 37.76, -122.42]];
+  const { xy, frame, height } = projection(stops);
+  for (const [, , lat, lon] of stops) {
+    const [x, y] = xy(lon, lat);
+    assert.ok(Math.abs((lon - frame.west) * frame.perLon * 1200 - x) < 0.01);
+    assert.ok(Math.abs((frame.north - lat) * frame.perLat * height - y) < 0.01);
+    assert.ok(x > 0 && x < 1200 && y > 0 && y < height);
+  }
+  const route = { name: '<9>', color: '005B95', text: 'FFFFFF', type: 3 };
+  const svg = drawMap({ stops, routes: { 9: route } }, [{ route: '9', points: [[-122.5, 37.7], [-122.38, 37.8]] }], []);
+  assert.ok(svg.includes('&#60;9&#62;') && !svg.includes('<9>') && !svg.includes('NaN'));
+});
+test('simplify keeps corners and drops points on a straight line', () => {
+  assert.deepEqual(simplify([[0, 0], [5, 0.1], [10, 0], [10, 10]], 0.5), [[0, 0], [10, 0], [10, 10]]);
 });

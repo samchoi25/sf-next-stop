@@ -4,14 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { load, save, download } from './gtfs.js';
-import { arrivalsFor } from './arrivals.js';
+import { load, save, download, FORMAT } from './gtfs.js';
+import { arrivalsFor, stopsAhead } from './arrivals.js';
+import { buildMap } from './map.js';
 import { createSearch, downloadPlaces } from './places.js';
 import { createLive } from './live.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DATA_FILE = process.env.DATA_FILE || 'data/timetable.json.gz';
 const PLACES_FILE = process.env.PLACES_FILE || 'data/places.json.gz';
+const MAP_FILE = process.env.MAP_FILE || 'data/map.json.gz';
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // Visible to browsers by design: restrict it to this site and the Maps Embed API.
 const MAPS_KEY = process.env.GOOGLE_MAPS_EMBED_KEY || '';
@@ -32,24 +34,42 @@ for (const f of fs.readdirSync(PUBLIC)) {
 }
 files.set('/', files.get('/index.html'));
 
-let tt, stopsAsset;
+let tt, stopsAsset, mapAsset = null, mapFrame = null;
+function useMap(map) {
+  mapAsset = asset(Buffer.from(map.svg), TYPES['.svg'], 'no-cache');
+  mapFrame = map.frame;
+}
+/** The map is a bonus: if it can't be drawn, the timetable still updates. */
+async function redraw(zip, timetable) {
+  try {
+    const map = await buildMap(zip, timetable);
+    useMap(map);
+    await save(MAP_FILE, map);
+  } catch (e) {
+    console.error(`Couldn't draw the map: ${e.message}`);
+  }
+}
 function use(timetable) {
   tt = timetable;
-  stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes, mapsKey: MAPS_KEY })), 'application/json', 'no-cache');
+  stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes, mapsKey: MAPS_KEY, mapFrame })), 'application/json', 'no-cache');
 }
 
+await load(MAP_FILE).then(useMap, () => {});
 try {
-  use(await load(DATA_FILE));
+  if (!mapAsset) throw new Error('no map');
+  const saved = await load(DATA_FILE);
+  if (saved.v !== FORMAT) throw new Error('old format');
+  use(saved);
 } catch {
-  console.log('No saved timetable, downloading one from SFMTA…');
-  const fresh = await download();
+  console.log('No usable saved data, downloading it…');
+  const fresh = await download('', redraw);
   use(fresh);
   await save(DATA_FILE, fresh);
 }
 
 async function refresh() {
   try {
-    const fresh = await download(tt.etag);
+    const fresh = await download(tt.etag, redraw);
     if (!fresh) return;
     use(fresh);
     await save(DATA_FILE, fresh);
@@ -123,8 +143,15 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       return json(req, res, 200, {
         now, live: Boolean(predictions), livePending: !predictions && live.pending,
-        stops: arrivalsFor(tt, codes, predictions, now),
+        stops: arrivalsFor(tt, codes, predictions?.byStop, now),
       });
+    }
+    if (url.pathname === '/map.svg' && mapAsset) return send(req, res, 200, mapAsset);
+    if (url.pathname === '/api/ahead') {
+      const q = Object.fromEntries(url.searchParams);
+      const at = { stop: q.stop, route: q.route, dir: Number(q.dir), t: Number(q.t), trip: q.trip, pattern: q.pattern ? Number(q.pattern) : undefined };
+      if (!at.stop || !at.route || !Number.isSafeInteger(at.t) || Math.abs(at.t - Date.now()) > 6 * 3600_000) return json(req, res, 400, { error: 'Bad request' });
+      return json(req, res, 200, { stops: stopsAhead(tt, (await live.get())?.trips, at) });
     }
     const file = files.get(url.pathname);
     return file ? send(req, res, 200, file) : json(req, res, 404, { error: 'Not found' });

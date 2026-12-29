@@ -5,12 +5,17 @@ const STALE_MS = 4 * 60_000;
 
 const DIRECTIONS = { IB: 1, OB: 0 };
 
-function addVisit(byStop, visit) {
+function addVisit({ byStop, trips }, visit) {
   const j = visit.MonitoredVehicleJourney ?? {};
   const call = j.MonitoredCall ?? {};
   const stop = String(call.StopPointRef ?? visit.MonitoringRef ?? '');
   const t = Date.parse(call.ExpectedDepartureTime ?? call.ExpectedArrivalTime ?? '');
   if (!stop || !j.LineRef || Number.isNaN(t)) return;
+  const trip = String(j.FramedVehicleJourneyRef?.DatedVehicleJourneyRef ?? '');
+  if (trip) {
+    if (!trips.has(trip)) trips.set(trip, []);
+    trips.get(trip).push({ stop, t });
+  }
   if (String(j.DestinationRef ?? '') === stop) return; // ends here, can't board
   if (!byStop.has(stop)) byStop.set(stop, []);
   byStop.get(stop).push({
@@ -18,6 +23,7 @@ function addVisit(byStop, visit) {
     dir: DIRECTIONS[j.DirectionRef] ?? null, // some lines say N/S; the timetable settles those
     dest: call.DestinationDisplay || j.DestinationName || '',
     t,
+    trip,
   });
 }
 
@@ -25,10 +31,11 @@ function addVisit(byStop, visit) {
  * The citywide feed is over 30 MB of JSON, too big to parse whole on a small
  * machine. This walks the text and parses one visit at a time.
  * @param chunks (async) iterable of strings
+ * @returns byStop: stop -> vehicles due; trips: vehicle's trip -> its stops ahead
  */
 export async function parseStopMonitoring(chunks) {
   const START = /"MonitoredStopVisit"\s*:\s*\[/;
-  const byStop = new Map();
+  const found = { byStop: new Map(), trips: new Map() };
   let buf = '', inList = false, seenList = false, complete = false;
   let i = 0, depth = 0, quoted = false, begin = -1;
   for await (const chunk of chunks) {
@@ -48,7 +55,7 @@ export async function parseStopMonitoring(chunks) {
       } else if (c === 34) quoted = true;
       else if (c === 123) { if (depth++ === 0) begin = i; }
       else if (c === 125) {
-        if (--depth === 0) { addVisit(byStop, JSON.parse(buf.slice(begin, i + 1))); begin = -1; }
+        if (--depth === 0) { addVisit(found, JSON.parse(buf.slice(begin, i + 1))); begin = -1; }
       } else if (c === 93 && depth === 0) { inList = false; complete = true; break; }
     }
     // Keep only the unfinished visit. i may sit one past the end after an escape.
@@ -58,7 +65,7 @@ export async function parseStopMonitoring(chunks) {
     if (begin >= 0) begin = 0;
   }
   if (!complete) throw new Error(seenList ? 'Feed was cut off' : 'Unexpected 511 response');
-  return byStop;
+  return found;
 }
 
 export function createLive(key, { fetchImpl = fetch, log = console.error } = {}) {

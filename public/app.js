@@ -7,7 +7,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-let all = [], routes = {}, mapsKey = '';
+let all = [], routes = {}, mapsKey = '', mapFrame = null;
 let origin = null;       // { lat, lon, label } ; label is null for GPS
 let near = [];
 let board = null;        // last arrivals response
@@ -28,6 +28,8 @@ async function loadStops() {
   const d = await res.json();
   routes = d.routes;
   mapsKey = d.mapsKey;
+  mapFrame = d.mapFrame;
+  $('map-show').hidden = !mapFrame;
   all = d.stops.map(([code, name, lat, lon]) => ({ code, name, lat, lon }));
 }
 
@@ -59,6 +61,7 @@ async function refresh() {
     const data = await res.json();
     if (mine !== request) return; // a newer request has taken over
     board = data;
+    for (const row of expanded.values()) row.stale = true; // their times moved too
     clockSkew = data.now - Date.now();
     error = '';
     if (data.livePending) setTimeout(() => { if (mine === request) refresh(); }, 5000);
@@ -71,7 +74,45 @@ async function refresh() {
   render();
 }
 
-function lineRow(line, now) {
+// Expanded lines: "stop|route|dir" -> { vehicle, stops, failed, stale }
+const expanded = new Map();
+const vehicleId = (x) => (x.trip ? `live ${x.trip}` : `${x.pattern} ${x.t}`);
+
+async function loadAhead(key, stop, line) {
+  const row = expanded.get(key), first = line.times[0];
+  row.vehicle = vehicleId(first);
+  row.stale = false;
+  const params = new URLSearchParams({ stop, route: line.route, dir: line.dir, t: first.t });
+  if (first.trip) params.set('trip', first.trip);
+  if (first.pattern !== undefined) params.set('pattern', first.pattern);
+  let stops = null;
+  try {
+    const res = await fetch(`/api/ahead?${params}`);
+    if (res.ok) ({ stops } = await res.json());
+  } catch { /* shown as failed below */ }
+  if (expanded.get(key) !== row || row.vehicle !== vehicleId(first)) return; // closed, or a newer vehicle leads
+  if (stops) row.stops = stops;
+  row.failed = !stops && !row.stops;
+  render();
+}
+
+function aheadList(row, color, now) {
+  if (!row.stops) return el('p', { className: 'ahead-note', textContent: row.failed ? "Couldn't load the stops ahead. Close and reopen this line to try again." : 'Loading stops…' });
+  const left = row.stops.filter((s) => s.t > now - 30_000);
+  if (!left.length) return el('p', { className: 'ahead-note', textContent: 'No more stops after this one.' });
+  const list = el('ol', { className: 'ahead' }, ...left.map((s) => {
+    const min = Math.max(0, Math.floor((s.t - now) / 60_000));
+    const b = el('button', { type: 'button', onclick: () => { choose(s); scrollTo(0, 0); } },
+      el('span', { textContent: s.name }), el('small', { className: s.live ? 'is-live' : '', textContent: `${min} min` }));
+    b.setAttribute('aria-label', `${s.name}, ${min} minutes. Show departures near here`);
+    b.dataset.focus = `ahead ${s.code}`;
+    return el('li', {}, b);
+  }));
+  list.style.setProperty('--route', color);
+  return list;
+}
+
+function lineRow(line, now, stop) {
   const r = routes[line.route] ?? { name: line.route, long: '', color: '444444', text: 'FFFFFF' };
   const mins = (t) => Math.max(0, Math.floor((t - now) / 60_000));
   const [first, ...rest] = line.times;
@@ -87,10 +128,21 @@ function lineRow(line, now) {
   if (rest.length) times.append(el('span', { className: 'later', textContent: `then ${rest.map((x) => mins(x.t)).join(', ')}` }));
 
   const direction = line.dir === 1 ? 'Inbound' : 'Outbound';
-  return el('li', {}, badge,
+  const key = `${stop}|${line.route}|${line.dir}`, row = expanded.get(key);
+  const button = el('button', { type: 'button', className: 'line', onclick: () => {
+    if (expanded.delete(key)) return render();
+    expanded.set(key, {});
+    loadAhead(key, stop, line);
+    render();
+  } }, badge,
     el('div', { className: 'dest' }, first.dest || r.long,
       el('small', {}, `${direction}, `, el('span', { className: first.live ? 'is-live' : '', textContent: first.live ? 'live' : 'scheduled' }))),
     times);
+  button.setAttribute('aria-expanded', String(Boolean(row)));
+  button.dataset.focus = key;
+  if (!row) return el('li', {}, button);
+  if (row.stale || row.vehicle !== vehicleId(first)) loadAhead(key, stop, line);
+  return el('li', {}, button, aheadList(row, `#${r.color}`, now));
 }
 
 function stopRow(s, now) {
@@ -104,14 +156,49 @@ function stopRow(s, now) {
       showWalk(s, walk);
     },
   });
+  map.dataset.focus = 'walk';
   map.setAttribute('aria-label', `${walk} min walk, choose a maps app for directions to ${s.name}`);
   const row = el('li', { className: 'stop' },
     el('h2', { textContent: s.name }),
     el('p', { className: 'meta' }, `${distanceText(s.dist)}, `, map, `, stop ${s.code}`));
-  if (s.lines.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l) => lineRow(l, now))));
+  if (s.lines.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l) => lineRow(l, now, s.code))));
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
   return row;
 }
+
+// The fixed map image. It opens whole; a tap zooms to that spot, another zooms out.
+const ZOOMED = 1800;
+function sizeMap(zoomed, fx = 0.5, fy = 0.5) {
+  const box = $('map-scroll'), img = $('map-img');
+  const shape = img.naturalWidth / img.naturalHeight || 0.92;
+  const width = zoomed ? Math.max(ZOOMED, box.clientWidth * 1.8) : Math.min(box.clientWidth, box.clientHeight * shape);
+  $('map-zoom').style.width = `${width}px`;
+  $('map-zoom').setAttribute('aria-pressed', String(zoomed));
+  $('map-zoom').setAttribute('aria-label', zoomed ? 'Zoom out' : 'Zoom in');
+  $('map-hint').textContent = zoomed ? 'Drag to look around. Tap to zoom out.' : 'Tap the map to zoom in.';
+  if (zoomed) box.scrollTo(fx * width - box.clientWidth / 2, (fy * width) / shape - box.clientHeight / 2);
+}
+$('map-show').addEventListener('click', async () => {
+  const pin = $('map-pin'), img = $('map-img');
+  const x = origin ? (origin.lon - mapFrame.west) * mapFrame.perLon : -1;
+  const y = origin ? (mapFrame.north - origin.lat) * mapFrame.perLat : -1;
+  pin.hidden = !(x >= 0 && x <= 1 && y >= 0 && y <= 1);
+  pin.style.left = `${x * 100}%`;
+  pin.style.top = `${y * 100}%`;
+  document.documentElement.classList.add('modal-open');
+  $('map').showModal();
+  img.src = '/map.svg';
+  try { await img.decode(); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; return; }
+  sizeMap(false);
+});
+$('map-zoom').addEventListener('click', (e) => {
+  const r = $('map-zoom').getBoundingClientRect(), byKey = e.detail === 0;
+  sizeMap($('map-zoom').getAttribute('aria-pressed') !== 'true', byKey ? 0.5 : (e.clientX - r.left) / r.width, byKey ? 0.5 : (e.clientY - r.top) / r.height);
+});
+$('map-close').addEventListener('click', () => $('map').close());
+$('map').addEventListener('click', (e) => { if (e.target === $('map')) $('map').close(); });
+$('map').addEventListener('close', () => document.documentElement.classList.remove('modal-open'));
+addEventListener('resize', () => { if ($('map').open && $('map-zoom').getAttribute('aria-pressed') !== 'true') sizeMap(false); });
 
 let walkCode = null;
 function showWalk(s, minutes) {
@@ -158,14 +245,18 @@ function render() {
   }
   if ($('status').textContent !== status) $('status').textContent = status;
 
-  // Keep keyboard focus on the same directions link across redraws.
-  const focused = document.activeElement?.closest?.('.stop')?.dataset.code;
+  // Keep keyboard focus on the same control across redraws.
+  const held = document.activeElement?.closest?.('[data-focus]'), heldKey = held?.dataset.focus;
+  const focused = held?.closest('.stop')?.dataset.code;
   $('stops').replaceChildren(...rows.map((s) => {
     const row = stopRow(s, now);
     row.dataset.code = s.code;
     return row;
   }));
-  if (focused) document.querySelector(`.stop[data-code="${focused}"] a`)?.focus({ preventScroll: true });
+  if (focused) {
+    const row = document.querySelector(`.stop[data-code="${focused}"]`);
+    [...(row?.querySelectorAll('[data-focus]') ?? [])].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
+  }
 }
 
 function locate() {
@@ -193,6 +284,7 @@ function locate() {
 function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   typing++;
+  expanded.clear();
   $('q').value = '';
   $('q').blur(); // puts the phone keyboard away
   options = [];

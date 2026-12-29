@@ -5,6 +5,9 @@ import path from 'node:path';
 
 export const GTFS_URL = 'https://muni-gtfs.apps.sfmta.com/data/muni_gtfs-current.zip';
 
+/** Raise when the saved shape changes, so old files get rebuilt. */
+export const FORMAT = 2;
+
 /** Locate a file in a zip and return a stream of its contents. */
 function zipEntry(zip, wanted) {
   let end = zip.length - 22;
@@ -48,7 +51,7 @@ export function splitCsv(line) {
 }
 
 /** Yields a function get(columnName) per row, streaming so 65 MB files stay cheap. */
-async function* rows(zip, file) {
+export async function* rows(zip, file) {
   const stream = zipEntry(zip, file);
   stream.setEncoding('utf8');
   let rest = '', cols = null;
@@ -98,49 +101,63 @@ export async function parseGtfs(zip, etag = '') {
     (exceptions[g('date')] ??= {})[g('service_id')] = g('exception_type') === '1';
   }
 
-  const trips = new Map(), patternIds = new Map();
+  const trips = new Map();
   for await (const g of rows(zip, 'trips.txt')) {
-    const p = [g('route_id'), Number(g('direction_id')), g('trip_headsign')];
-    const key = p.join('|');
-    if (!patternIds.has(key)) { patternIds.set(key, patterns.length); patterns.push(p); }
-    trips.set(g('trip_id'), `${patternIds.get(key)}|${g('service_id')}`);
+    trips.set(g('trip_id'), { head: [g('route_id'), Number(g('direction_id')), g('trip_headsign')], service: g('service_id') });
+  }
+  const code = new Map(), info = new Map(), names = {};
+  for await (const g of rows(zip, 'stops.txt')) {
+    const c = g('stop_code') || g('stop_id');
+    code.set(g('stop_id'), c);
+    names[c] = [g('stop_name'), Number(g('stop_lat')), Number(g('stop_lon'))]; // includes drop-off-only stops
+    info.set(c, [c, ...names[c]]);
   }
 
-  // stopId -> "pattern|service" -> departures. A trip's final stop is skipped:
-  // nobody can board there. GTFS lists each trip's stops together, in order.
-  const board = new Map();
-  let prev = null;
+  // A pattern is a route, direction, headsign and exact list of stops, so short
+  // turns stay separate. board: stop -> "pattern|service" -> departures. A trip's
+  // final stop is skipped there: nobody can board.
+  const patternIds = new Map(), board = new Map();
+  const finish = (id, seq) => {
+    const trip = trips.get(id);
+    if (!trip || seq.length < 2) return;
+    const key = `${trip.head.join('|')}|${seq.map((x) => x[0]).join()}`;
+    let p = patternIds.get(key);
+    if (p === undefined) {
+      p = patterns.length;
+      patternIds.set(key, p);
+      patterns.push([...trip.head, seq.map((x) => x[0]), seq.map((x) => x[1] - seq[0][1])]);
+    }
+    const slot = `${p}|${trip.service}`;
+    for (const [stop, t] of seq.slice(0, -1)) {
+      let byStop = board.get(stop);
+      if (!byStop) board.set(stop, (byStop = new Map()));
+      const list = byStop.get(slot);
+      if (list) list.push(t); else byStop.set(slot, [t]);
+    }
+  };
+  // GTFS lists each trip's stops together, in order.
+  let current = null, seq = [];
   for await (const g of rows(zip, 'stop_times.txt')) {
     const trip = g('trip_id');
-    if (prev && prev.trip === trip) {
-      const key = trips.get(trip);
-      if (key) {
-        let byStop = board.get(prev.stop);
-        if (!byStop) board.set(prev.stop, (byStop = new Map()));
-        const list = byStop.get(key);
-        if (list) list.push(prev.t); else byStop.set(key, [prev.t]);
-      }
-    }
-    prev = { trip, stop: g('stop_id'), t: secs(g('departure_time') || g('arrival_time')) };
+    if (trip !== current) { finish(current, seq); current = trip; seq = []; }
+    seq.push([code.get(g('stop_id')), secs(g('departure_time') || g('arrival_time'))]);
   }
+  finish(current, seq);
 
   const times = {};
-  for await (const g of rows(zip, 'stops.txt')) {
-    const id = g('stop_id');
-    const byStop = board.get(id);
-    if (!byStop) continue; // unserved or drop-off only
-    const code = g('stop_code') || id;
-    stops.push([code, g('stop_name'), Number(g('stop_lat')), Number(g('stop_lon'))]);
-    times[code] = [...byStop].map(([key, list]) => {
+  for (const [c, byStop] of board) {
+    if (!info.has(c)) continue;
+    stops.push(info.get(c));
+    times[c] = [...byStop].map(([key, list]) => {
       const [p, service] = key.split('|');
-      return [Number(p), service, list.sort((a, b) => a - b)];
+      return [Number(p), service, list.sort((x, y) => x - y)];
     });
   }
   if (!stops.length) throw new Error('GTFS contained no served stops');
-  return { etag, routes, stops, calendar, exceptions, patterns, times };
+  return { v: FORMAT, etag, routes, stops, names, calendar, exceptions, patterns, times };
 }
 
-export async function download(currentEtag) {
+export async function download(currentEtag, onZip) {
   const res = await fetch(GTFS_URL, {
     headers: currentEtag ? { 'If-None-Match': currentEtag } : {},
     signal: AbortSignal.timeout(120_000),
@@ -149,7 +166,10 @@ export async function download(currentEtag) {
   if (!res.ok) throw new Error(`GTFS download failed: HTTP ${res.status}`);
   const etag = res.headers.get('etag') ?? '';
   if (etag && etag === currentEtag) return null;
-  return parseGtfs(Buffer.from(await res.arrayBuffer()), etag);
+  const zip = Buffer.from(await res.arrayBuffer());
+  const data = await parseGtfs(zip, etag);
+  await onZip?.(zip, data);
+  return data;
 }
 
 export async function save(file, data) {

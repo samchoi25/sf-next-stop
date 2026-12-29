@@ -37,8 +37,8 @@ const WINDOW_MS = 90 * 60_000;
 const LIVE_GAP_MS = 6 * 60_000;
 
 /**
- * @param live Map of stopCode -> [{route, dir, dest, t}], or null when unavailable
- * @returns {{[stopCode]: {route, dir, times: {t, live, dest}[]}[]}} soonest line first
+ * @param live Map of stopCode -> [{route, dir, dest, t, trip}], or null when unavailable
+ * @returns {{[stopCode]: {route, dir, times: {t, live, dest, trip?, pattern?}[]}[]}} soonest line first
  */
 export function arrivalsFor(tt, codes, live, now = Date.now()) {
   // After midnight, yesterday's service day is still running (times past 24:00).
@@ -60,7 +60,7 @@ export function arrivalsFor(tt, codes, live, now = Date.now()) {
       return hit ? tt.patterns[hit[0]][1] : 0;
     };
     for (const v of live?.get(code) ?? []) {
-      if (v.t >= now - 30_000 && v.t <= now + WINDOW_MS) line(v.route, v.dir ?? usualDir(v.route)).live.push({ t: v.t, live: true, dest: v.dest });
+      if (v.t >= now - 30_000 && v.t <= now + WINDOW_MS) line(v.route, v.dir ?? usualDir(v.route)).live.push({ t: v.t, live: true, dest: v.dest, trip: v.trip });
     }
     for (const [pattern, service, secs] of tt.times[code]) {
       const [route, dir, dest] = tt.patterns[pattern];
@@ -69,7 +69,7 @@ export function arrivalsFor(tt, codes, live, now = Date.now()) {
         for (const s of secs) {
           const t = d.start + s * 1000;
           if (t > now + WINDOW_MS) break;
-          if (t >= now) line(route, dir).sched.push({ t, live: false, dest });
+          if (t >= now) line(route, dir).sched.push({ t, live: false, dest, pattern });
         }
       }
     }
@@ -81,4 +81,48 @@ export function arrivalsFor(tt, codes, live, now = Date.now()) {
     }).filter((x) => x.times.length).sort((a, b) => a.times[0].t - b.times[0].t);
   }
   return out;
+}
+
+/**
+ * The stops one vehicle still has ahead of it after `stop`, with times.
+ * @param trips live trip -> [{stop, t}], or null
+ * @param at {stop, route, dir, t, trip?, pattern?} an entry from arrivalsFor
+ */
+export function stopsAhead(tt, trips, at) {
+  const named = (code, t, live) => {
+    const [name, lat, lon] = tt.names[code];
+    return { code, name, lat, lon, t, live };
+  };
+  const own = (at.trip && trips?.get(at.trip)) || [];
+  const ahead = own.filter((s) => s.t > at.t && s.stop !== at.stop && Object.hasOwn(tt.names, s.stop)).sort((a, b) => a.t - b.t);
+  if (ahead.length) return ahead.map((s) => named(s.stop, s.t, true));
+
+  // Scheduled, or a vehicle whose later stops aren't predicted: use the timetable.
+  const here = (Object.hasOwn(tt.times, at.stop) ? tt.times[at.stop] : [])
+    .filter(([p]) => tt.patterns[p][0] === at.route && tt.patterns[p][1] === at.dir);
+  if (!here.length) return [];
+  const exact = here.filter(([p]) => p === at.pattern);
+  const pool = exact.length ? exact : here;
+  const [p] = pool.reduce((best, x) => (x[2].length > best[2].length ? x : best));
+  const [, , , codes, offsets] = tt.patterns[p];
+  const from = codes.indexOf(at.stop);
+
+  // Same pattern, same service, same place in the queue: the same trip further along.
+  const day = [-1, 0].map((o) => serviceDay(at.t, o).start);
+  let slot = null;
+  for (const [, service, secs] of exact) {
+    for (const start of day) {
+      const n = secs.indexOf((at.t - start) / 1000);
+      if (n >= 0) slot ??= { service, n, start, size: secs.length };
+    }
+  }
+  let last = at.t;
+  return codes.slice(from + 1).map((code, i) => {
+    const secs = slot && tt.times[code]?.find(([q, service]) => q === p && service === slot.service)?.[2];
+    const own = secs && secs.length === slot.size ? slot.start + secs[slot.n] * 1000 : NaN;
+    // Not found, or one trip passes another here: step on by the usual gap.
+    const t = own >= last ? own : last + (offsets[from + 1 + i] - offsets[from + i]) * 1000;
+    last = t;
+    return named(code, t, false);
+  });
 }

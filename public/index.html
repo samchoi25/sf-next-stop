@@ -13,7 +13,10 @@
 </head>
 <body>
 <header>
-  <h1>SF Next Stop</h1>
+  <div class="title">
+    <h1>SF Next Stop</h1>
+    <button id="map-show" type="button" hidden>Map</button>
+  </div>
   <p id="where">Finding stops near you</p>
   <div class="find">
     <button id="locate" type="button">Use my location</button>
@@ -56,13 +59,32 @@
     <p>The SFMTA and its employees, officers, directors and agents shall not be liable for damages of any kind arising from the use of the data or this app.</p>
   </details>
 </footer>
+<dialog id="map" aria-labelledby="map-title">
+  <div class="walk-head">
+    <div>
+      <h2 id="map-title">All stops and lines</h2>
+      <p id="map-hint">Tap the map to zoom in.</p>
+    </div>
+    <button id="map-close" class="close" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div id="map-scroll">
+    <button id="map-zoom" type="button" aria-label="Zoom in" aria-pressed="false">
+      <img id="map-img" alt="Map of San Francisco showing every transit stop as a dot, with each line in its colour and labelled">
+      <span id="map-pin" hidden></span>
+    </button>
+  </div>
+</dialog>
 <dialog id="walk" aria-labelledby="walk-title">
   <div class="walk-head">
     <div>
       <h2 id="walk-title"></h2>
       <p id="walk-meta"></p>
     </div>
-    <button id="walk-close" type="button">Close</button>
+    <button id="walk-close" class="close" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"/></svg>
+    </button>
   </div>
   <div id="walk-map"></div>
   <div class="walk-apps">
