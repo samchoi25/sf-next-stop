@@ -210,12 +210,17 @@ test('service alerts: only current ones, for the lines and stops shown', () => {
     alert('a', '27 stop closed', [['27', '100']]), alert('b', 'T delay', many, 0, 0, 'Door issue'), alert('c', 'Expired', [['27', '100']], 0, 50),
     alert('d', 'Later', [['27', '100']], 9e9), alert('e', 'Storm', [[undefined, undefined]]), alert('f', '', [['27', '100']]), { Id: 'g', Alert: null }] });
   const got = (r, s) => alertsFor(all, r, s, 100_000).map((a) => [a.id, a.stops.join()]);
-  assert.deepEqual(got(['27'], ['5']), [['a', ''], ['e', '']]);
+  assert.deepEqual(got(['27'], ['5']), [['e', '']], 'a notice for a stop that is not shown stays out');
   assert.deepEqual(got([], ['100']), [['a', '100'], ['e', '']], 'a closed stop still warns when nothing is due there');
-  assert.deepEqual(got(['T'], ['5']), [['b', ''], ['e', '']], 'a long stretch is a line alert');
-  assert.deepEqual(alertsFor(all, ['T'], [], 100_000)[0].detail, 'Door issue');
+  assert.deepEqual(got(['T'], ['5']), [['b', '5'], ['e', '']]);
+  assert.deepEqual(got(['T'], ['99']), [['e', '']], 'a delay elsewhere on the line stays out');
+  assert.deepEqual(got(['27'], ['5']), [['e', '']], 'nor does it show for other lines at its stops');
+  assert.deepEqual(alertsFor(all, ['T'], ['5', '100'], 100_000).map((a) => a.wide), [false, true, true]);
+  assert.equal(alertsFor(all, ['T'], ['5'], 100_000)[0].detail, 'Door issue');
+  const line = parseAlerts({ Entities: [alert('h', 'No J today', [['J', undefined]])] });
+  assert.equal(alertsFor(line, ['J'], ['5'], 100_000).length, 1, 'an alert naming no stop follows its line');
+  assert.equal(alertsFor(line, ['N'], ['5'], 100_000).length, 0);
   assert.deepEqual(alertsFor(null, ['T'], []), []);
-  assert.deepEqual(alertsFor(all, ['27'], [], 100_000, { 100: ['Main St', 0, 0] })[0].at, ['Main St']);
   assert.throws(() => parseAlerts({ error: 1 }), /Unexpected/);
 });
 

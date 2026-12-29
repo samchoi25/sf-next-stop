@@ -145,7 +145,7 @@ const server = http.createServer(async (req, res) => {
       const stops = arrivalsFor(tt, codes, predictions?.byStop, now);
       return json(req, res, 200, {
         now, live: Boolean(predictions), livePending: !predictions && live.pending,
-        stops, alerts: alertsFor(notices, Object.values(stops).flat().map((l) => l.route), codes, now, tt.names),
+        stops, alerts: alertsFor(notices, Object.values(stops).flat().map((l) => l.route), codes, now),
       });
     }
     if (url.pathname === '/map.svg' && mapAsset) return send(req, res, 200, mapAsset);
@@ -156,7 +156,7 @@ const server = http.createServer(async (req, res) => {
       const [predictions, notices] = await Promise.all([live.get(), alerts.get()]);
       const now = Date.now();
       const directions = lineStops(tt, route, predictions?.byStop, now);
-      const own = alertsFor(notices, [route], directions.flatMap((d) => d.stops.map((s) => s.code)), now, tt.names)
+      const own = alertsFor(notices, [route], directions.flatMap((d) => d.stops.map((s) => s.code)), now)
         .filter((a) => !a.routes.length || a.routes.includes(route)); // other lines share these stops
       return json(req, res, 200, { now, directions, alerts: own });
     }

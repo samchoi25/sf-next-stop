@@ -124,14 +124,13 @@ function routeBadge(r) {
 
 const ALERTS_SHOWN = 3;
 let allAlerts = false;
-function alertItem(a, where = false) {
+function alertItem(a) {
   // Many notices already start with their line numbers; don't say it twice.
   const said = a.routes.length > 0 && a.text.startsWith(routes[a.routes[0]]?.name ?? a.routes[0]);
   const badges = a.routes.length && a.routes.length <= 4 && !said
     ? [el('span', { className: 'alert-lines' }, ...a.routes.map((r) => routeBadge(routes[r] ?? { name: r, color: '444444', text: 'FFFFFF' })))] : [];
   const text = el('p', {}, a.text);
   if (a.detail) text.append(el('small', { textContent: a.detail }));
-  if (where && a.at.length) text.append(el('small', { textContent: `At ${a.at.slice(0, 3).join('; ')}${a.at.length > 3 ? ` and ${a.at.length - 3} more` : ''}` }));
   return el('li', {}, ...badges, text);
 }
 
@@ -139,7 +138,7 @@ function alertItem(a, where = false) {
 function alertPanel(alerts, redraw) {
   if (!alerts.length) return [];
   const shown = allAlerts ? alerts : alerts.slice(0, ALERTS_SHOWN);
-  const box = el('section', { className: 'alerts' }, el('h3', { textContent: 'Service alerts' }), el('ul', {}, ...shown.map((a) => alertItem(a, true))));
+  const box = el('section', { className: 'alerts' }, el('h3', { textContent: 'Service alerts' }), el('ul', {}, ...shown.map((a) => alertItem(a))));
   box.setAttribute('aria-label', 'Service alerts');
   if (alerts.length > ALERTS_SHOWN) {
     const more = el('button', { type: 'button', textContent: allAlerts ? 'Show fewer' : `Show all ${alerts.length}`, onclick: () => { allAlerts = !allAlerts; redraw(); } });
@@ -148,7 +147,9 @@ function alertPanel(alerts, redraw) {
   }
   return [box];
 }
-const stopAlerts = (alerts, code) => alerts.filter((a) => a.stops.includes(code));
+// A stop's own notices sit with the stop; the panel is for everything wider.
+const stopAlerts = (alerts, code) => alerts.filter((a) => !a.wide && a.stops.includes(code));
+const wideAlerts = (alerts, codes) => alerts.filter((a) => a.wide && (!a.stops.length || a.stops.some((c) => codes.has(c))));
 
 function lineRow(line, now, stop) {
   const r = routes[line.route] ?? { name: line.route, long: '', color: '444444', text: 'FFFFFF' };
@@ -363,7 +364,7 @@ function render() {
   if ($('status').textContent !== status) $('status').textContent = status;
 
   const shownCodes = new Set(near.map((s) => s.code));
-  const general = (near.length ? board?.alerts ?? [] : []).filter((a) => !a.stops.some((c) => shownCodes.has(c)));
+  const general = near.length ? wideAlerts(board?.alerts ?? [], shownCodes) : [];
   const heldAlerts = $('alerts').contains(document.activeElement);
   $('alerts').replaceChildren(...alertPanel(general, render));
   if (heldAlerts) $('alerts').querySelector('button')?.focus({ preventScroll: true });
@@ -549,7 +550,7 @@ function renderLines() {
       })));
       if (linesError) parts.push(note(linesError));
       const here = new Set(shown.stops.map((s) => s.code)), notices = lineData.alerts ?? [];
-      parts.push(...alertPanel(notices.filter((a) => !a.stops.some((c) => here.has(c))), renderLines));
+      parts.push(...alertPanel(wideAlerts(notices, here), renderLines));
       if (shown.stops.every((s) => !s.t)) parts.push(note('Nothing due on this line in the next 90 minutes.'));
       parts.push(el('ol', { className: 'line-stops' }, ...shown.stops.map((s, i) => {
         const min = s.t === null || s.t < now - 30_000 ? null : Math.max(0, Math.floor((s.t - now) / 60_000));

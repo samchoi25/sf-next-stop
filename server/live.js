@@ -83,27 +83,25 @@ export function parseAlerts(json) {
   });
 }
 
-/** Current alerts that touch any of these lines or stops. */
-export function alertsFor(alerts, routes, stops, now = Date.now(), names = {}) {
+/**
+ * Current alerts for the stops on the page. An alert that names stops counts only
+ * if one of them is shown; one that names none counts by its line, or for everyone.
+ */
+export function alertsFor(alerts, routes, stops, now = Date.now()) {
   const r = new Set(routes), s = new Set(stops);
   return (alerts ?? [])
     .filter((a) => !a.periods.length || a.periods.some(([from, to]) => from <= now && now <= to))
-    .map(({ id, text, detail, on }) => {
-      const affected = new Set(on.map(([, stop]) => stop).filter(Boolean));
+    .flatMap(({ id, text, detail, on }) => {
+      const named = new Set(on.map(([, stop]) => stop).filter(Boolean));
       const lines = [...new Set(on.map(([route]) => route).filter(Boolean))];
-      return {
-        id, text, detail, routes: lines,
-        // More than a few stops means a stretch of the line, not a stop notice.
-        stops: affected.size <= 6 ? [...affected].filter((x) => s.has(x)) : [],
-        // The notices rarely say which stop they mean, so name it.
-        at: affected.size <= 6 ? [...new Set([...affected].map((x) => names[x]?.[0]).filter(Boolean))] : [],
-        everywhere: !lines.length && !affected.size,
-      };
+      // More than a few stops means a stretch of the line, not a stop notice.
+      const wide = named.size === 0 || named.size > 6;
+      // A stretch of a line matters only to riders of that line, not to others at its stops.
+      const here = [...new Set(on.filter(([route, stop]) => s.has(stop) && (!wide || !route || r.has(route))).map(([, stop]) => stop))];
+      const shown = named.size ? here.length : !lines.length || lines.some((x) => r.has(x));
+      return shown ? [{ id, text, detail, routes: lines, stops: here, wide }] : [];
     })
-    .filter((a) => a.everywhere || a.stops.length || a.routes.some((x) => r.has(x)))
-    // Whole-line trouble first, then stop notices, then citywide messages.
-    .sort((a, b) => (a.everywhere - b.everywhere) || (Math.min(a.at.length, 1) - Math.min(b.at.length, 1)))
-    .map(({ everywhere, ...a }) => a);
+    .sort((x, y) => !x.routes.length - !y.routes.length); // citywide messages last
 }
 
 /** Fetches at most once per `every` ms, only when asked, and shares the answer. */
