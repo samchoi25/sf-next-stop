@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -46,6 +46,7 @@ async function setOrigin(next) {
   if (view() === 'favorites') refreshFavorites(); // the closest stops may have changed
 }
 
+let pinned = null; // a stop tapped on the map, listed even past the usual number
 const sortedBy = () => document.querySelector('[name=sort]:checked').value;
 const onlyClosest = () => sortedBy() === 'distance' && $('closest').checked;
 
@@ -53,6 +54,7 @@ function pickStops() {
   if (!origin || !all.length) return;
   const codes = near.map((s) => s.code).join();
   near = (sortedBy() === 'line' || onlyClosest() ? stopsForLines : nearby)(all, origin, Number($('radius').value));
+  if (pinned && !near.some((s) => s.code === pinned)) near.push(...nearby(all.filter((s) => s.code === pinned), origin, Number($('radius').value)));
   render();
   if (near.map((s) => s.code).join() !== codes || !board) refresh();
 }
@@ -94,6 +96,7 @@ async function refresh() {
       : "Couldn't load departures. Trying again shortly.";
   }
   render();
+  if (awaited && awaited === chosen && board?.stops[awaited]) { awaited = null; reveal(all.find((s) => s.code === chosen)); }
 }
 
 // Expanded lines: "stop|route|dir" -> { vehicle, stops, failed, stale, scroll, list }
@@ -301,6 +304,7 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
       node.style.top = `${((p.y - view.y) / view.h) * 100}%`;
     }
     box.classList.toggle('zoomed', zoomed());
+    placeName();
     changed(zoomed());
   }
   async function draw() {
@@ -406,6 +410,7 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
 }
 const areaView = mapViewer($('area-map'), { layer: $('area-dots') });
 let areaKey = '';
+const areaKeyNow = () => [origin.label, $('radius').value, $('area-map').clientWidth].join('|');
 
 function drawArea() {
   const box = $('area-map'), shut = store.get('map') === 'hidden';
@@ -416,7 +421,7 @@ function drawArea() {
   if ($('area').hidden || shut || !box.clientWidth) return markStop(); // the list still shows the choice
   const home = mapCrop(mapFrame, origin, Number($('radius').value), box.clientWidth, box.clientHeight);
   // Walking around shouldn't undo a zoom, but a new place, distance or size does.
-  const key = [origin.label, $('radius').value, box.clientWidth].join('|');
+  const key = areaKeyNow();
   areaView.home(home, `Map of the stops near ${origin.label ?? 'you'}`, key !== areaKey)?.catch(() => {});
   areaKey = key;
   const dot = (place, kind) => ({ node: el('span', { className: `dot ${kind}` }), p: onMap(mapFrame, place) });
@@ -428,11 +433,18 @@ function drawArea() {
   markStop();
 }
 
+/** Keeps the stop's name out of the way of its dot. */
+function placeName() {
+  const dot = $('area-dots').querySelector('.chosen');
+  $('area-name').classList.toggle('top', Boolean(dot) && parseFloat(dot.style.top) > 55);
+}
+
 function markStop() {
   const stop = mapped.find((s) => s.code === (pointed ?? chosen));
   for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
   $('area-name').hidden = !stop;
   $('area-name').textContent = stop?.name ?? '';
+  placeName();
   for (const row of $('stops').querySelectorAll('.stop')) {
     const on = row.dataset.code === chosen;
     row.classList.toggle('chosen', on);
@@ -457,15 +469,41 @@ $('area-map').addEventListener('click', (e) => {
   const crop = areaView.view;
   if (!crop) return;
   const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
-  const [hit] = mapped.map((s) => {
+  const hit = tappedStop(all, mapped, (s) => {
     const p = onMap(mapFrame, s);
-    return { s, d: Math.hypot((p.x - crop.x) * scale - (e.clientX - r.left), (p.y - crop.y) * scale - (e.clientY - r.top)) };
-  }).sort((a, b) => a.d - b.d);
-  if (!hit || hit.d > 28) return;
-  chosen = hit.s.code;
-  markStop();
-  document.querySelector(`.stop[data-code="${chosen}"]`)?.scrollIntoView({ block: 'start' });
+    return Math.hypot((p.x - crop.x) * scale - (e.clientX - r.left), (p.y - crop.y) * scale - (e.clientY - r.top));
+  });
+  if (hit) reveal(hit);
 });
+/** Lists a stop, loosening whichever filters hide it, and scrolls to it. */
+let awaited = null; // scroll again once its times are in, as rows above it grow
+function reveal(stop) {
+  if (!mapped.some((s) => s.code === stop.code)) {
+    const dist = metres(origin.lat, origin.lon, stop.lat, stop.lon);
+    const reach = [...$('radius').options].map((o) => Number(o.value)).find((m) => m >= dist);
+    if (!reach) { // further than any distance on offer: look from there instead
+      choose(stop);
+      chosen = awaited = stop.code; // listed once its times are in
+      return;
+    }
+    // These follow the tap, not a lasting choice, so they aren't saved.
+    if (reach > Number($('radius').value)) $('radius').value = String(reach);
+    if (sortedBy() === 'line') document.querySelector('[name=sort][value=distance]').checked = true;
+    $('closest').checked = false;
+    pinned = awaited = stop.code;
+    areaKey = areaKeyNow(); // keep the map where it was zoomed to
+    chosen = stop.code;
+    const before = request;
+    pickStops();
+    if (request === before) awaited = null; // nothing more to load
+  }
+  chosen = stop.code;
+  markStop();
+  scrollToChosen();
+}
+const scrollToChosen = () => document.querySelector(`#stops .stop[data-code="${chosen}"]`)?.scrollIntoView({ block: 'start' });
+for (const type of ['wheel', 'touchmove', 'keydown']) addEventListener(type, () => { awaited = null; }, { passive: true }); // you've moved on
+
 $('area-toggle').addEventListener('click', () => { store.set('map', store.get('map') === 'hidden' ? 'shown' : 'hidden'); drawArea(); });
 addEventListener('resize', () => { if (!location.hash) drawArea(); });
 
@@ -647,6 +685,7 @@ function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   typing++;
   expanded.clear();
+  pinned = awaited = null;
   asked = true;
   $('q').value = '';
   $('q').blur(); // puts the phone keyboard away

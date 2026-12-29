@@ -113,6 +113,19 @@ export function zoomView(v, factor, fx, fy, min, max) {
   return { x: v.x + fx * (v.w - w), y: v.y + fy * (v.h - h), w, h };
 }
 
+/**
+ * The stop meant by a tap on the close-up map. `listed` stops have the big dots, so
+ * a tap on one of those wins over the small dots crowded around it.
+ */
+export function tappedStop(stops, listed, gapTo) {
+  const closest = (list, within) => {
+    let best = null, gap = within;
+    for (const s of list) { const d = gapTo(s); if (d <= gap) { best = s; gap = d; } }
+    return best;
+  };
+  return closest(listed, 12) ?? closest(stops, 22) ?? closest(listed, 28);
+}
+
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
   .filter((w) => w && !['and', 'at', 'st', 'street', 'ave', 'avenue'].includes(w));
 

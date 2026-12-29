@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } f
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, closestStops, closestByLine, stopsForLines, favoriteStops, favoriteLines, favoriteLineStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, stopsForLines, favoriteStops, favoriteLines, favoriteLineStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -290,4 +290,12 @@ test('starred lines: inbound and outbound, each at its closest stop with somethi
   assert.deepEqual(show(['line:14'], () => undefined), [], 'waits for times');
   assert.deepEqual(favoriteLineStops(['line:14'], stops, me), ['rare', 'in', 'far', 'out']);
   assert.deepEqual(favoriteStops(['line:14'], () => undefined, () => []), [], 'not mistaken for a stop');
+});
+
+test('map taps: big dots win when touched, small ones when they are nearer', () => {
+  const big = { code: 'big' }, small = { code: 'small' }, tap = (b, s) => tappedStop([big, small], [big], (x) => (x === big ? b : s))?.code;
+  assert.equal(tap(10, 2), 'big');
+  assert.equal(tap(18, 5), 'small');
+  assert.equal(tap(26, 40), 'big');
+  assert.equal(tap(40, 30), undefined);
 });
