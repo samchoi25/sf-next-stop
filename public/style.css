@@ -134,6 +134,23 @@ h1 { font-size: 1.625rem; font-weight: 700; letter-spacing: -.02em; line-height:
 .alerts button { min-height: 2.75rem; margin-bottom: -.5rem; padding: 0; border: 0; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .at-stop { margin: .5rem 0 .4rem; padding: .35rem .75rem; }
 
+#area { position: relative; flex: 1 0 100%; }
+#area-map { position: relative; height: 12rem; overflow: hidden; margin-bottom: .25rem; border: 1px solid var(--line); border-radius: .5rem; cursor: pointer; touch-action: manipulation; }
+#area.shut #area-map { display: none; }
+#area-img { display: block; width: 100%; height: 100%; }
+#area-toggle { position: absolute; top: .4rem; right: .4rem; min-height: 2.25rem; padding: 0 .7rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--field); font-size: .875rem; font-weight: 600; cursor: pointer; }
+#area.shut #area-toggle { position: static; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); }
+#area-name { position: absolute; left: .4rem; bottom: .4rem; max-width: calc(100% - .8rem); padding: .2rem .6rem; border-radius: .35rem; background: var(--ink); color: var(--bg); font-size: .875rem; font-weight: 600; pointer-events: none; }
+.dot { position: absolute; width: .7rem; height: .7rem; border: 2.5px solid var(--ink); border-radius: 50%; background: var(--field); transform: translate(-50%, -50%); pointer-events: none; }
+.dot.chosen { z-index: 1; width: 1.5rem; height: 1.5rem; border: 4px solid var(--ink); background: #ffd400; box-shadow: 0 0 0 3px var(--bg), 0 2px 8px rgb(0 0 0 / .45); }
+.dot.you { width: 1rem; height: 1rem; border: 3px solid #fff; background: #d6006d; box-shadow: 0 0 0 2px #d6006d; }
+.stop { scroll-margin-top: 17.5rem; }
+.stop h2 button { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.stop.chosen h2 button::before { content: ""; display: inline-block; width: .8rem; height: .8rem; margin-right: .5rem; border: 3px solid var(--ink); border-radius: 50%; background: #ffd400; vertical-align: -.05em; }
+@media (hover: hover) { .stop h2 button:hover { text-decoration: underline; text-underline-offset: .15em; } }
+/* A short window can't spare the room for a map that stays put. */
+@media (max-height: 36rem) { .controls { position: static; } .stop { scroll-margin-top: 1rem; } }
+
 footer { padding: 1.5rem 0 2.5rem; color: var(--soft); font-size: .875rem; }
 footer details { margin-top: .5rem; }
 footer summary { cursor: pointer; padding: .5rem 0; }

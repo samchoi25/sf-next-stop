@@ -44,7 +44,7 @@ export function projection(stops) {
   return {
     height,
     xy: (lon, lat) => [PAD + (lon - west) * squash * k, PAD + (north - lat) * k],
-    frame: { west: west - PAD / (squash * k), north: north + PAD / k, perLon: (squash * k) / WIDTH, perLat: k / height },
+    frame: { west: west - PAD / (squash * k), north: north + PAD / k, perLon: (squash * k) / WIDTH, perLat: k / height, width: WIDTH, height },
   };
 }
 

@@ -54,7 +54,7 @@ function use(timetable) {
   stopsAsset = asset(Buffer.from(JSON.stringify({ stops: tt.stops, routes: tt.routes, mapsKey: MAPS_KEY, mapFrame })), 'application/json', 'no-cache');
 }
 
-await load(MAP_FILE).then(useMap, () => {});
+await load(MAP_FILE).then((map) => { if (map.frame.height) useMap(map); }, () => {}); // else redrawn below
 try {
   if (!mapAsset) throw new Error('no map');
   const saved = await load(DATA_FILE);

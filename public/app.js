@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -194,8 +194,10 @@ function stopRow(s, now) {
   });
   map.dataset.focus = 'walk';
   map.setAttribute('aria-label', `${walk} min walk, choose a maps app for directions to ${s.name}`);
+  const title = el('button', { type: 'button', textContent: s.name, title: 'Show on the map' });
+  title.dataset.focus = 'name';
   const row = el('li', { className: 'stop' },
-    el('h2', { textContent: s.name }),
+    el('h2', {}, title),
     el('p', { className: 'meta' }, `${distanceText(s.dist)}, `, map, `, stop ${s.code}`));
   const notices = stopAlerts(board?.alerts ?? [], s.code);
   if (notices.length) row.append(el('ul', { className: 'alerts at-stop' }, ...notices.map((a) => alertItem(a))));
@@ -203,6 +205,75 @@ function stopRow(s, now) {
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
   return row;
 }
+
+// The close-up map: a crop of the same image around the origin, with the stops in
+// the list marked. `chosen` was tapped and stays; `pointed` follows the mouse.
+let chosen = null, pointed = null, crop = null;
+
+function drawArea() {
+  const box = $('area-map'), shut = store.get('map') === 'hidden';
+  $('area').hidden = !mapFrame || !origin || !mapCrop(mapFrame, origin, 400, 100, 100);
+  $('area').classList.toggle('shut', shut);
+  $('area-toggle').textContent = shut ? 'Show map' : 'Hide map';
+  $('area-toggle').setAttribute('aria-expanded', String(!shut));
+  if ($('area').hidden || shut || !box.clientWidth) return markStop(); // the list still shows the choice
+  crop = mapCrop(mapFrame, origin, Number($('radius').value), box.clientWidth, box.clientHeight);
+  // An SVG view draws only this part, so phones never hold the whole city zoomed in.
+  const src = `/map.svg#svgView(viewBox(${crop.x},${crop.y},${crop.w},${crop.h}))`;
+  if ($('area-img').getAttribute('src') !== src) $('area-img').src = src;
+  $('area-img').alt = `Map of the stops near ${origin.label ?? 'you'}`;
+  const dot = (place, kind) => {
+    const p = onMap(mapFrame, place), d = el('span', { className: `dot ${kind}` });
+    d.style.left = `${((p.x - crop.x) / crop.w) * 100}%`;
+    d.style.top = `${((p.y - crop.y) / crop.h) * 100}%`;
+    return d;
+  };
+  $('area-dots').replaceChildren(...near.map((s) => {
+    const d = dot(s, '');
+    d.dataset.code = s.code;
+    return d;
+  }), dot(origin, 'you'));
+  markStop();
+}
+
+function markStop() {
+  const stop = near.find((s) => s.code === (pointed ?? chosen));
+  for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
+  $('area-name').hidden = !stop;
+  $('area-name').textContent = stop?.name ?? '';
+  for (const row of $('stops').children) {
+    const on = row.dataset.code === chosen;
+    row.classList.toggle('chosen', on);
+    row.querySelector('h2 button').setAttribute('aria-pressed', String(on));
+  }
+}
+
+$('stops').addEventListener('click', (e) => {
+  const code = e.target.closest('.stop')?.dataset.code;
+  if (!code) return;
+  chosen = chosen === code && e.target.closest('h2') ? null : code; // tap the name again to clear it
+  pointed = null;
+  markStop();
+});
+$('stops').addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  pointed = e.target.closest('.stop')?.dataset.code ?? null;
+  markStop();
+});
+$('stops').addEventListener('pointerleave', () => { pointed = null; markStop(); });
+$('area-map').addEventListener('click', (e) => {
+  const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
+  const [hit] = near.map((s) => {
+    const p = onMap(mapFrame, s);
+    return { s, d: Math.hypot((p.x - crop.x) * scale - (e.clientX - r.left), (p.y - crop.y) * scale - (e.clientY - r.top)) };
+  }).sort((a, b) => a.d - b.d);
+  if (!hit || hit.d > 28) return;
+  chosen = hit.s.code;
+  markStop();
+  document.querySelector(`.stop[data-code="${chosen}"]`)?.scrollIntoView({ block: 'start' });
+});
+$('area-toggle').addEventListener('click', () => { store.set('map', store.get('map') === 'hidden' ? 'shown' : 'hidden'); drawArea(); });
+addEventListener('resize', () => { if (!location.hash) drawArea(); });
 
 // The fixed map image. It opens whole; a tap zooms to that spot, another zooms out.
 const ZOOMED = 1800;
@@ -223,6 +294,13 @@ $('map-show').addEventListener('click', async () => {
   pin.hidden = !(x >= 0 && x <= 1 && y >= 0 && y <= 1);
   pin.style.left = `${x * 100}%`;
   pin.style.top = `${y * 100}%`;
+  const stop = near.find((s) => s.code === chosen);
+  $('map-stop').hidden = !stop;
+  if (stop) {
+    const p = onMap(mapFrame, stop);
+    $('map-stop').style.left = `${(p.x / mapFrame.width) * 100}%`;
+    $('map-stop').style.top = `${(p.y / mapFrame.height) * 100}%`;
+  }
   document.documentElement.classList.add('modal-open');
   $('map').showModal();
   img.src = '/map.svg';
@@ -298,6 +376,7 @@ function render() {
     row.dataset.code = s.code;
     return row;
   }));
+  drawArea();
   for (const row of expanded.values()) if (row.list && row.scroll) row.list.scrollTop = row.scroll;
   if (focused) {
     const row = document.querySelector(`.stop[data-code="${focused}"]`);

@@ -50,6 +50,14 @@
       <option value="1600">1 mile</option>
     </select>
   </label>
+  <div id="area" hidden>
+    <div id="area-map">
+      <img id="area-img" alt="">
+      <div id="area-dots"></div>
+      <p id="area-name" hidden></p>
+    </div>
+    <button id="area-toggle" type="button" aria-expanded="true">Hide map</button>
+  </div>
 </div>
 
 <main>
@@ -84,6 +92,7 @@
   <div id="map-scroll">
     <button id="map-zoom" type="button" aria-label="Zoom in" aria-pressed="false">
       <img id="map-img" alt="Map of San Francisco showing every transit stop as a dot, with each line in its colour and labelled">
+      <span id="map-stop" class="dot chosen" hidden></span>
       <span id="map-pin" hidden></span>
     </button>
   </div>

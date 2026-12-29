@@ -54,6 +54,25 @@ export function walkingUrls(origin, stop, key) {
   };
 }
 
+/** Where a place falls on the map image, in the image's own units. */
+export const onMap = (frame, { lat, lon }) => ({
+  x: (lon - frame.west) * frame.perLon * frame.width,
+  y: (frame.north - lat) * frame.perLat * frame.height,
+});
+
+/**
+ * The part of the map to show in a w by h pixel box: everything within `radius`
+ * metres, but never so close that the line labels swamp it.
+ */
+export function mapCrop(frame, origin, radius, w, h, maxScale = 1.7) {
+  const c = onMap(frame, origin);
+  if (!(c.x >= 0 && c.y >= 0 && c.x <= frame.width && c.y <= frame.height)) return null;
+  const units = (radius / 111_195) * frame.perLat * frame.height; // metres -> degrees -> units
+  const scale = Math.min(maxScale, Math.min(w, h) / (2 * units * 1.12));
+  const round = (n) => Math.round(n * 10) / 10;
+  return { x: round(c.x - w / scale / 2), y: round(c.y - h / scale / 2), w: round(w / scale), h: round(h / scale) };
+}
+
 const words = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
   .filter((w) => w && !['and', 'at', 'st', 'street', 'ave', 'avenue'].includes(w));
 

@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor } from '../serv
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -217,4 +217,18 @@ test('service alerts: only current ones, for the lines and stops shown', () => {
   assert.deepEqual(alertsFor(null, ['T'], []), []);
   assert.deepEqual(alertsFor(all, ['27'], [], 100_000, { 100: ['Main St', 0, 0] })[0].at, ['Main St']);
   assert.throws(() => parseAlerts({ error: 1 }), /Unexpected/);
+});
+
+test('close-up map keeps the search radius in view, centred on you', () => {
+  const stops = [['1', 'A', 37.70, -122.50], ['2', 'B', 37.80, -122.38]];
+  const { frame, xy } = projection(stops), me = { lat: 37.76, lon: -122.42 };
+  const p = onMap(frame, me), q = xy(me.lon, me.lat);
+  assert.ok(Math.hypot(p.x - q[0], p.y - q[1]) < 0.01);
+  for (const radius of [400, 800, 1600]) {
+    const c = mapCrop(frame, me, radius, 343, 192), north = onMap(frame, { lat: me.lat + radius / 111_195, lon: me.lon });
+    assert.ok(Math.abs(c.x + c.w / 2 - p.x) < 0.2 && Math.abs(c.y + c.h / 2 - p.y) < 0.2);
+    assert.ok(north.y > c.y, `${radius} m fits`);
+    assert.ok(343 / c.w <= 1.71 && Math.abs(343 / c.w - 192 / c.h) < 0.02);
+  }
+  assert.equal(mapCrop(frame, { lat: 40.7, lon: -74 }, 400, 343, 192), null);
 });
