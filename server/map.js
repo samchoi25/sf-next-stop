@@ -81,8 +81,8 @@ export function drawMap(tt, shapes, streets) {
 <rect class="bg" width="100%" height="100%"/>
 <path class="r" stroke-width=".9" d="${roads.map(path).join('')}"/>
 ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${width(l.route)}" d="${path(l.pts)}"/>`).join('\n')}
-<path class="s" stroke-width="3.6" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
-<path class="i" stroke-width="1.7" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
+<g opacity=".75"><path class="s" stroke-width="2.65" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
+<path class="i" stroke-width="1.7" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/></g>
 </svg>`;
 }
 

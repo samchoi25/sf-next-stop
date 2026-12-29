@@ -429,21 +429,42 @@ function drawArea() {
     const d = dot(s, '');
     d.node.dataset.code = s.code;
     return d;
-  }), dot(origin, 'you')]);
+  }), dot(origin, origin.label === null ? 'you' : 'place')]);
   markStop();
 }
 
-/** Keeps the stop's name out of the way of its dot. */
-function placeName() {
-  const dot = $('area-dots').querySelector('.chosen');
-  $('area-name').classList.toggle('top', Boolean(dot) && parseFloat(dot.style.top) > 55);
+/** The stop at a point on the close-up map: the one a click there would pick. */
+function areaStopAt({ clientX, clientY }) {
+  const crop = areaView.view;
+  if (!crop) return null;
+  const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
+  return tappedStop(all, mapped, (s) => {
+    const p = onMap(mapFrame, s);
+    return Math.hypot((p.x - crop.x) * scale - (clientX - r.left), (p.y - crop.y) * scale - (clientY - r.top));
+  });
 }
+
+/** Names the stop under the mouse, or else the active one, clear of its dot. */
+let mouse = null; // where it is over the close-up map
+function placeName() {
+  const under = mouse && areaStopAt(mouse), stop = under ?? mapped.find((s) => s.code === (pointed ?? chosen));
+  $('area-name').hidden = !stop;
+  $('area-name').textContent = stop?.name ?? '';
+  $('area-map').classList.toggle('on-stop', Boolean(under));
+  if (!stop || !areaView.view) return;
+  const { y, h } = areaView.view;
+  $('area-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
+}
+$('area-map').addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  mouse = { clientX: e.clientX, clientY: e.clientY };
+  placeName();
+});
+$('area-map').addEventListener('pointerleave', () => { mouse = null; placeName(); });
 
 function markStop() {
   const stop = mapped.find((s) => s.code === (pointed ?? chosen));
   for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
-  $('area-name').hidden = !stop;
-  $('area-name').textContent = stop?.name ?? '';
   placeName();
   for (const row of $('stops').querySelectorAll('.stop')) {
     const on = row.dataset.code === chosen;
@@ -466,13 +487,7 @@ $('stops').addEventListener('pointerover', (e) => {
 });
 $('stops').addEventListener('pointerleave', () => { pointed = null; markStop(); });
 $('area-map').addEventListener('click', (e) => {
-  const crop = areaView.view;
-  if (!crop) return;
-  const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
-  const hit = tappedStop(all, mapped, (s) => {
-    const p = onMap(mapFrame, s);
-    return Math.hypot((p.x - crop.x) * scale - (e.clientX - r.left), (p.y - crop.y) * scale - (e.clientY - r.top));
-  });
+  const hit = areaStopAt(e);
   if (hit) reveal(hit);
 });
 /** Lists a stop, loosening whichever filters hide it, and scrolls to it. */
@@ -535,16 +550,25 @@ function wholeMap(reset) {
   const w = box.clientWidth / scale, h = box.clientHeight / scale;
   return mapView.home({ x: (mapFrame.width - w) / 2, y: (mapFrame.height - h) / 2, w, h }, '', reset);
 }
-$('map-show').addEventListener('click', async () => {
+/** Marks the full map: the chosen stop, the place being looked at, and you. */
+function markMap() {
   const stop = mapped.find((s) => s.code === chosen), dots = [];
-  if (stop) dots.push({ node: el('span', { className: 'dot chosen' }), p: onMap(mapFrame, stop) });
-  if (origin) {
-    const p = onMap(mapFrame, origin);
-    if (p.x >= 0 && p.y >= 0 && p.x <= mapFrame.width && p.y <= mapFrame.height) dots.push({ node: el('span', { className: 'dot you' }), p });
-  }
+  const add = (place, className, tag) => {
+    const p = onMap(mapFrame, place);
+    if (p.x < 0 || p.y < 0 || p.x > mapFrame.width || p.y > mapFrame.height) return; // out of town
+    dots.push({ p, node: el('span', { className: `dot ${className}` }, ...(tag ? [el('b', { textContent: tag })] : [])) });
+  };
+  if (origin && origin.label !== null) add(origin, 'place');
+  if (stop) add(stop, 'chosen');
+  const you = gps ?? (origin?.label === null ? origin : null);
+  if (you) add(you, 'you', 'You');
+  mapView.dots(dots);
+}
+$('map-show').addEventListener('click', async () => {
   document.documentElement.classList.add('modal-open');
   $('map').showModal();
-  mapView.dots(dots);
+  markMap();
+  relocate();
   try { await wholeMap(true); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; }
 });
 $('map-zoom').addEventListener('click', (e) => {
@@ -620,7 +644,7 @@ function fillStops(box, list, now, alerts = []) {
 
 function render() {
   $('controls').hidden = !origin;
-  if (origin) $('where').textContent = `Near ${origin.label ?? 'you'}`;
+  $('q').placeholder = origin?.label ?? 'Or an address or corner'; // the place being shown, if not where you are
   const now = Date.now() + clockSkew;
   const by = sortedBy();
   const rows = near.map((s) => ({
@@ -632,7 +656,7 @@ function render() {
     : closestByLine(rows, (id) => routeOf(id).name).map((s, i, a) => ({ ...s, byLine: true, again: a[i - 1]?.lines[0].route === s.lines[0].route }));
   mapped = by === 'line' || onlyClosest() ? near.filter((s) => list.some((x) => x.code === s.code)) : near;
 
-  let status = error;
+  let status = error || placeError;
   if (!status && origin && all.length) {
     if (!near.length) {
       const [closest] = nearby(all, origin, Infinity, 1);
@@ -655,29 +679,45 @@ function render() {
   drawArea();
 }
 
+let gps = null; // where you last were, even while looking somewhere else
+function located({ coords }) {
+  placeError = '';
+  gps = { lat: coords.latitude, lon: coords.longitude };
+  if ($('map').open) markMap();
+}
+/** Refreshes `gps` without ever prompting: only if location is already allowed. */
+async function relocate() {
+  try {
+    if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return;
+  } catch { if (!gps) return; } // can't ask, but a fix so far means it was allowed
+  navigator.geolocation?.getCurrentPosition(located, () => {}, { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 });
+}
+
 let placeError = '';
 function locate() {
   if (!navigator.geolocation) {
-    $('where').textContent = "This browser can't share a location. Search for an address instead.";
-    return;
+    placeError = "This browser can't share a location. Search for an address instead.";
+    return renderView();
   }
+  if (placeError) { placeError = ''; renderView(); }
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   const buttons = [$('locate'), $('fav-locate')];
   const label = (busy) => { for (const b of buttons) { b.disabled = busy; b.textContent = busy ? 'Locating…' : 'Use my location'; } };
   label(true);
   const done = () => label(false);
-  watchId = navigator.geolocation.watchPosition(({ coords }) => {
+  watchId = navigator.geolocation.watchPosition((fix) => {
+    const { coords } = fix;
     done();
+    located(fix);
     const moved = !origin || origin.label !== null || metres(origin.lat, origin.lon, coords.latitude, coords.longitude) > 25;
     if (moved) setOrigin({ lat: coords.latitude, lon: coords.longitude, label: null });
   }, (e) => {
     done();
     if (origin?.label === null) return; // keep the last good fix
-    $('where').textContent = e.code === 1
+    placeError = e.code === 1
       ? 'Location is blocked. Allow it in your browser settings, or search for an address.'
       : "Couldn't find your location. Try again, or search for an address.";
-    placeError = $('where').textContent;
-    if (view() === 'favorites') renderFavorites();
+    renderView();
   }, { enableHighAccuracy: true, timeout: 15_000, maximumAge: 15_000 });
 }
 
@@ -688,6 +728,7 @@ function choose(s) {
   pinned = awaited = null;
   asked = true;
   $('q').value = '';
+  placeError = '';
   $('q').blur(); // puts the phone keyboard away
   options = [];
   setOpen(false);
