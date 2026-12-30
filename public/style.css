@@ -42,14 +42,7 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 @media (hover: hover) { #locate:hover, #fav-locate:hover { background: #343a42; } .walk-apps a:hover { background: var(--ink); } }
 #locate:disabled, #fav-locate:disabled { opacity: .65; cursor: default; }
 
-/* Arrival board */
-.board-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.75rem; padding-top: 1rem; }
-.board-head a { display: flex; align-items: center; min-height: 2.75rem; color: var(--accent); font-size: .85rem; text-underline-offset: .2em; }
-#board-note { padding-bottom: .5rem; color: var(--soft); font-size: .9rem; }
-#board-note:empty { display: none; }
-#board-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
-#board-cards a { display: block; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); color: inherit; text-decoration: none; }
-@media (hover: hover) { #board-cards a:hover { border-color: var(--ink); } }
+/* Lines as cards you can open */
 .card-head { display: flex; align-items: center; gap: .6rem; min-height: 3.5rem; padding: .6rem .8rem; border-bottom: 1px solid var(--line); background: var(--head); font-size: .94rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
 .card-head span { min-width: 0; overflow-wrap: anywhere; }
 .card-row { padding: .65rem .8rem .7rem; }
@@ -60,7 +53,7 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .card-row .next.none { color: var(--soft); font-size: .9rem; font-weight: 600; letter-spacing: 0; line-height: 1.6; }
 .card-row small { display: block; margin-top: .2rem; color: var(--soft); font-size: .78rem; line-height: 1.35; }
 
-/* Search, sort and the close-up map stay in reach */
+/* Search and sort stay in reach */
 .controls { position: sticky; top: 0; z-index: 2; margin-top: .75rem; padding: .5rem 0 .25rem; border-bottom: 1px solid var(--line); background: var(--bg); }
 .find { position: relative; display: flex; gap: .5rem; }
 .find #locate { flex: none; }
@@ -80,15 +73,8 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .sort span { display: flex; align-items: center; padding: 0 .9rem; white-space: nowrap; }
 .sort label input:checked + span { border-color: var(--ink); background: var(--ink); color: #fff; }
 .sort input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
-.view-options { display: flex; align-items: center; gap: 1rem; margin-left: auto; }
-#area-toggle { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); font-size: .94rem; font-weight: 650; white-space: nowrap; }
-@media (hover: hover) { #area-toggle:hover { text-decoration: underline; text-underline-offset: .2em; } }
-.radius { white-space: nowrap; }
+.radius { margin-left: auto; white-space: nowrap; }
 .radius select { min-height: 2.75rem; border: 0; background: var(--bg); font-size: .94rem; font-weight: 650; }
-#area { position: relative; isolation: isolate; flex: 1 0 100%; }
-#area.shut { display: none; }
-#area-map { position: relative; height: 12rem; margin-bottom: .25rem; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); }
-#area-map.on-stop { cursor: pointer; }
 
 #status { padding: .75rem 0 0; color: var(--soft); font-size: .9rem; }
 #status:empty { padding: 0; }
@@ -96,16 +82,16 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .option input { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--ink); }
 
 /* A stop is a card: its name on top, then a row for each line */
-.stop { margin-top: .75rem; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); scroll-margin-top: 21rem; }
+.stop { margin-top: .75rem; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); scroll-margin-top: 7.75rem; }
 .panel-head { padding: .85rem 1.25rem .9rem; background: var(--head); }
 .stop h2 { font-size: 1.15rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.3; text-transform: none; text-wrap: balance; }
-.stop h2 button, .by-line .meta button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; }
-@media (hover: hover) { .stop h2 button:hover, .by-line .meta button:hover { text-decoration: underline; text-underline-offset: .15em; } }
+.stop h2 button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; }
+@media (hover: hover) { .stop h2 button:hover { text-decoration: underline; text-underline-offset: .15em; } }
 .meta { color: var(--soft); font-size: .83rem; }
 .meta a { color: var(--accent); text-underline-offset: .2em; white-space: nowrap; }
 .none { padding: .8rem 1.25rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9rem; }
 .stop.chosen { border-color: var(--ink); }
-.stop.chosen h2 button::before, .by-line.chosen .meta button::before { content: ""; display: inline-block; width: .8rem; height: .8rem; margin-right: .45rem; border: 2px solid var(--ink); border-radius: 50%; background: #ffd400; vertical-align: -.05em; }
+.stop.chosen h2 button::before, .card-row.chosen [data-focus=name]::before { content: ""; display: inline-block; width: .8rem; height: .8rem; margin-right: .45rem; border: 2px solid var(--ink); border-radius: 50%; background: #ffd400; vertical-align: -.05em; }
 
 .stop li { --row: var(--field); background: var(--row); }
 .lines > li { border-top: 1px solid var(--line); }
@@ -145,11 +131,29 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .ahead small.is-live, #lines .line-stops small.is-live { color: var(--live); font-weight: 650; }
 .ahead-note { padding: .7rem 1.25rem .8rem 7rem; border-top: 1px solid var(--line); background: var(--field); color: var(--soft); font-size: .9rem; }
 
-/* By line: each line is a card, with its two directions together */
-.by-line .meta { padding: 0 1.25rem .8rem 7rem; margin-top: -.45rem; }
-.by-line .meta button { font-weight: 600; }
-.by-line:has(+ .again) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.by-line.again { margin-top: -1px; border-top-left-radius: 0; border-top-right-radius: 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .5rem; margin-top: .75rem; }
+@media (min-width: 46rem) { .cards { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); } }
+.line-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); }
+.line-card h2 { flex: 1; min-width: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: none; overflow-wrap: break-word; hyphens: auto; }
+.line-card .card-head { gap: .5rem; padding-right: .15rem; }
+.line-card .card-head .star { width: 1.8rem; }
+.line-card .card-head .badge { min-width: 2.6rem; }
+@media (max-width: 26rem) { .line-card .card-head { gap: .4rem; font-size: .84rem; } }
+.line-card .card-row { scroll-margin-top: 11.5rem; }
+.line-card .card-row > button, .card-name button:first-child { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+.line-card .card-row > .card-times { min-height: 0; }
+.card-times .next { position: relative; }
+.card-times .chevron { position: absolute; right: .2rem; top: .5rem; }
+.card-times[aria-expanded=true] .chevron { transform: translateY(.15rem) rotate(225deg); }
+.card-name { display: flex; align-items: center; }
+.card-name .star { width: 1.8rem; margin-right: -.65rem; }
+.line-card [data-focus=name] { min-height: 2rem; font-size: .83rem; font-weight: 600; line-height: 1.3; }
+@media (hover: hover) { .line-card [data-focus=name]:hover { text-decoration: underline; text-underline-offset: .15em; } .card-times:hover .chevron { border-color: var(--ink); } }
+.line-card .at-stop { margin: .5rem 0 0; font-size: .8rem; }
+.line-card .at-stop li { padding: .4rem .6rem; }
+.line-card .ahead, .line-card .ahead-note { margin: .7rem -.8rem -.7rem; }
+.line-card .ahead button { gap: .5rem; height: auto; min-height: 2.75rem; padding: .3rem .8rem; font-size: .83rem; }
+.line-card .ahead-note { padding: .7rem .8rem; }
 
 .stop-head, .dest-name { display: flex; align-items: center; }
 .stop-head h2, .dest-name span { min-width: 0; }
@@ -235,6 +239,8 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .dot { position: absolute; width: .7rem; height: .7rem; border: 1.25px solid var(--ink); border-radius: 50%; background: var(--field); opacity: .75; transform: translate(-50%, -50%); pointer-events: none; }
 /* On top of everything, and see-through so the stops under it still show. */
 .dot.chosen { z-index: 3; width: 1.125rem; height: 1.125rem; border: 2px solid var(--ink); background: #ffd400; }
+/* Too crowded to mark until you zoom in. */
+#map-zoom:not(.pick) .listed { display: none; }
 /* Under the mouse, but not chosen. */
 .dot.hovered { z-index: 3; width: .9375rem; height: .9375rem; border: 2px solid var(--ink); background: #8fd3ff; opacity: .9; }
 /* See-through colours rather than opacity, which would fade the label too. */
@@ -266,7 +272,6 @@ footer details p:first-of-type { padding-top: .8rem; border-top: 1px solid var(-
   .none, .alerts h3, .alerts li, .stop > .at-stop li { padding-inline: 1rem; }
   .ahead button { padding: 0 1rem 0 4.5rem; }
   .ahead-note { padding-inline: 4.5rem 1rem; }
-  .by-line .meta { margin-top: -.3rem; padding: 0 1rem .8rem 4.5rem; }
   .at-stop { margin-inline: 1rem; }
   .line-stops > li > button, .alerts button { padding-inline: 1rem; }
 }
@@ -277,12 +282,9 @@ footer details p:first-of-type { padding-top: .8rem; border-top: 1px solid var(-
   #browse { column-gap: .25rem; }
   .sort { gap: .3rem; }
   .sort span { padding: 0 .5rem; }
-  .sort span, .radius select, #area-toggle { font-size: .85rem; }
-  .view-options { gap: .4rem; }
+  .sort span, .radius select { font-size: .85rem; }
 }
-/* Here the map toggle and distance take a second row, so a stop scrolled to needs more room. */
-@media (max-width: 21.5rem) { .stop { scroll-margin-top: 24.5rem; } }
-/* A short window can't spare the room for a map that stays put. */
-@media (max-height: 36rem) { .controls { position: static; } .stop { scroll-margin-top: 1rem; } }
+/* A short window can't spare the room for controls that stay put. */
+@media (max-height: 26rem) { .controls { position: static; } .stop, .line-card .card-row { scroll-margin-top: 1rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (prefers-contrast: more) { :root { --line: #6b6d6a; --edge: #3d4145; --soft: #30363d; --accent: #003f66; } }

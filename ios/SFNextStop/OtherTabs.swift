@@ -15,30 +15,35 @@ struct Page<Content: View>: View {
 
 struct FavoritesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var columns: Int { textSize.isAccessibilitySize ? 1 : 2 }
     var body: some View {
-        let lines = model.favoriteLineRows, stops = model.favoriteStopRows, starred = !Logic.starredLines(model.favorites).isEmpty
+        let cards = model.favoriteCards, stops = model.favoriteStopRows, starred = !Logic.starredLines(model.favorites).isEmpty
+        let anyLines = starred || !cards.isEmpty
         Page(refresh: model.refreshNow) {
             if model.favorites.isEmpty {
                 Note(text: "No favorites yet. Star a line under Lines to see it at the closest stop to you. Under Nearby, star a stop to save all of it, or a line there to save it at that stop. Favorites are saved on this phone.")
             } else {
                 Note(text: !model.loadError.isEmpty ? model.loadError : !model.boardError.isEmpty ? model.boardError : model.board == nil && model.origin != nil ? "Loading departures…" : model.liveNote ?? "")
-                AlertPanel(alerts: Logic.wideAlerts(model.board?.alerts ?? [], for: lines + stops))
+                AlertPanel(alerts: Logic.wideAlerts(model.board?.alerts ?? [], for: cards.flatMap(\.rows) + stops))
             }
-            if starred {
+            if anyLines {
                 Text("Lines").sectionTitle().padding(.top, 8)
-                if model.origin == nil {
+                if starred, model.origin == nil {
                     Note(text: model.locationError.isEmpty ? "To show the closest stop on your starred lines, share your location." : model.locationError)
                     if model.locationDenied { SettingsButton() } else { Button(model.locating ? "Locating…" : "Use my location") { model.useMyLocation() }.buttonStyle(BoxButton(selected: true)) }
                 }
-                ForEach(lines) { row in card(row) }
+                VStack(spacing: 8) {
+                    ForEach(Array(stride(from: 0, to: cards.count, by: columns)), id: \.self) { LineCardRow(cards: cards, start: $0, columns: columns, onName: show) }
+                }
             }
             if !stops.isEmpty {
-                if starred { Text("Stops").sectionTitle().padding(.top, 12) }
-                ForEach(stops) { row in card(row) }
+                if anyLines { Text("Stops").sectionTitle().padding(.top, 12) }
+                ForEach(stops) { row in StopCard(row: row) { show(row.stop) } }
             }
         }
     }
-    private func card(_ row: StopRow) -> some View { StopCard(row: row) { model.choose(lat: row.stop.lat, lon: row.stop.lon, name: row.stop.name) } }
+    private func show(_ stop: Stop) { model.choose(lat: stop.lat, lon: stop.lon, name: stop.name) }
 }
 
 struct LinesView: View {

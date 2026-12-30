@@ -56,6 +56,13 @@ export function closestByLine(stops, nameOf) {
   return closestStops(stops).flatMap((s) => s.lines.map((line) => ({ ...s, lines: [line] }))).sort((a, b) => name(a).localeCompare(name(b), 'en', { numeric: true }) || b.lines[0].dir - a.lines[0].dir);
 }
 
+/** Those entries as cards, one a line: [[route, entries]]. */
+export function lineCards(list) {
+  const cards = new Map();
+  for (const s of list) cards.set(s.lines[0].route, [...(cards.get(s.lines[0].route) ?? []), s]);
+  return [...cards];
+}
+
 /**
  * The stops worth asking about for those views: the nearest ones, plus the closest
  * stop on every other line in range. `serves` lists the lines each stop is on.
@@ -112,7 +119,7 @@ export function zoomView(v, factor, fx, fy, min, max) {
 }
 
 /**
- * The stop meant by a tap on the close-up map. `listed` stops have the big dots, so
+ * The stop meant by a tap on the map. `listed` stops have the big dots, so
  * a tap on one of those wins over the small dots crowded around it.
  */
 export function tappedStop(stops, listed, gapTo) {
@@ -216,31 +223,26 @@ export function favoriteLines(favorites, stops, origin, linesAt) {
 }
 
 /**
- * The arrival board: the few starred buses that stop closest to `origin`, nearest
- * first, one card each. Without an origin, they're in the order they were starred. A
- * whole line has both directions at your closest stops, and takes in
- * any stops where it's starred alone. `rows` is null while it's still loading, or
- * when there's no location to find the closest stops from.
+ * Every starred line as a card, in the order they were starred: a whole line at its
+ * closest stops, plus any stops where it's starred alone, marked `starred`. Inbound
+ * first. Leaves out what's still loading. [[route, entries]]
  */
-export function boardCards(favorites, stops, origin, linesAt, max = 4) {
-  const whole = new Set(starredLines(favorites)), cards = new Map();
-  for (const key of favorites) {
-    if (key.startsWith('line:')) { cards.set(key.slice(5), []); continue; }
-    const [code, route, dir] = key.split('|'), stop = route && stops.find((s) => s.code === code);
-    if (!stop) continue; // a whole stop isn't one bus
+export function favoriteCards(favorites, stops, origin, linesAt) {
+  const cards = new Map(), dirOf = (s) => (s.lines[0] ?? s.idle[0]).dir;
+  const add = (route, row) => {
     if (!cards.has(route)) cards.set(route, []);
-    if (!whole.has(route)) cards.get(route).push({ stop, dir: Number(dir) });
-  }
-  const gap = ([route, spots]) => Math.min(...(whole.has(route)
-    ? [1, 0].flatMap((dir) => boardingStops(stops, origin, route, dir).map((s) => s.dist))
-    : spots.map((x) => metres(origin.lat, origin.lon, x.stop.lat, x.stop.lon))));
-  const picked = origin ? [...cards].map((c) => ({ c, gap: gap(c) })).sort((a, b) => (a.gap === b.gap ? 0 : a.gap - b.gap)).map((x) => x.c) : [...cards];
-  return picked.slice(0, max).map(([route, spots]) => {
-    if (whole.has(route)) {
-      const rows = origin ? favoriteLines([wholeLine(route)], stops, origin, linesAt) : [];
-      return { route, whole: true, rows: rows.length ? rows.map((s) => ({ stop: s, dir: (s.lines[0] ?? s.idle[0]).dir, line: s.lines[0] ?? null })) : null };
+    const same = cards.get(route).find((s) => s.code === row.code && dirOf(s) === dirOf(row));
+    if (same) same.starred ||= row.starred; else cards.get(route).push(row);
+  };
+  for (const key of favorites) {
+    if (key.startsWith('line:')) {
+      if (origin) favoriteLines([key], stops, origin, linesAt).forEach((s) => add(key.slice(5), s));
+      continue;
     }
-    if (!spots.every((x) => linesAt(x.stop.code))) return { route, whole: false, rows: null };
-    return { route, whole: false, rows: spots.slice(0, 2).map((x) => ({ ...x, line: linesAt(x.stop.code).find((l) => l.route === route && l.dir === x.dir) ?? null })) };
-  });
+    const [code, route, dir] = key.split('|'), stop = route && stops.find((s) => s.code === code), due = stop && linesAt(code);
+    if (!due) continue;
+    const line = due.find((l) => l.route === route && l.dir === Number(dir));
+    add(route, { ...stop, dist: origin ? metres(origin.lat, origin.lon, stop.lat, stop.lon) : null, lines: line ? [line] : [], idle: line ? [] : [{ route, dir: Number(dir) }], starred: true });
+  }
+  return [...cards].map(([route, rows]) => [route, rows.sort((a, b) => dirOf(b) - dirOf(a))]);
 }

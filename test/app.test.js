@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } f
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, boardCards, closestStops, closestByLine, stopsForLines, favoriteStops, favoriteLines, favoriteLineStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, favoriteStops, favoriteLines, favoriteCards, favoriteLineStops } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -248,6 +248,9 @@ test('by line: each line once per direction, at its closest stop with something 
   const stops = [{ code: 'far', dist: 9, lines: [l('14', 1), l('9', 0)] }, { code: 'mid', dist: 5, lines: [l('14', 0), l('14', 1)] }, { code: 'none', dist: 1, lines: [] }, { code: 'out', dist: 2, lines: [l('14', 0), l('J', 0)] }];
   assert.deepEqual(closestByLine(stops, (id) => id).map((s) => `${s.lines[0].route} ${s.lines[0].dir} ${s.code}`), ['9 0 far', '14 1 mid', '14 0 out', 'J 0 out']);
   assert.deepEqual(closestStops(stops).map((s) => `${s.code}:${s.lines.map((x) => `${x.route} ${x.dir}`)}`), ['out:14 0,J 0', 'mid:14 1', 'far:9 0']);
+  assert.deepEqual(lineCards(closestByLine(stops, (id) => id)).map(([route, at]) => `${route} ${at.map((x) => x.code)}`), ['9 far', '14 mid,out', 'J out'], 'one card a line');
+  const due = [{ code: 'a', dist: 1, lines: [{ route: '14', dir: 1, times: [{ t: 9 }] }, { route: '14', dir: 0, times: [{ t: 3 }] }] }, { code: 'b', dist: 2, lines: [{ route: '9', dir: 0, times: [{ t: 5 }] }, { route: '14', dir: 1, times: [{ t: 1 }] }] }];
+  assert.deepEqual(sortStops(closestByLine(due, (id) => id), 'soonest').map((s) => `${s.lines[0].route} ${s.lines[0].dir} ${s.code}`), ['14 0 a', '9 0 b', '14 1 a'], 'soonest first, one direction each');
   assert.equal(stops[0].lines.length, 2, 'the original is untouched');
 });
 
@@ -292,6 +295,15 @@ test('starred lines: inbound and outbound, each at its closest stop with somethi
   assert.deepEqual(favoriteStops(['line:14'], () => undefined, () => []), [], 'not mistaken for a stop');
 });
 
+test('favorite lines as cards: whole lines join lines starred at one stop', () => {
+  const me = { lat: 37.76, lon: -122.42 }, at = (code, n, ...serves) => ({ code, lat: me.lat + n * 1e-3, lon: me.lon, serves });
+  const stops = [at('near', 1, '14|1', '9|0'), at('far', 9, '14|1')], due = { near: [{ route: '14', dir: 1 }], far: [{ route: '14', dir: 1 }] };
+  const show = (favs, origin = me, look = (c) => due[c]) => favoriteCards(favs, stops, origin, look).map(([route, rows]) => `${route} ${rows.map((s) => s.code + (s.starred ? '*' : ''))}`);
+  assert.deepEqual(show(['near', 'far|14|1', 'near|9|0', 'line:14', 'near|14|1']), ['14 far*,near*', '9 near*'], 'a stop is listed once a line');
+  assert.deepEqual(show(['line:14']), ['14 near']);
+  assert.deepEqual(show(['line:14', 'far|14|1'], null), ['14 far*'], 'whole lines need a location');
+  assert.deepEqual(show(['far|14|1'], me, () => undefined), [], 'waits for times');
+});
 test('map taps: big dots win when touched, small ones when they are nearer', () => {
   const big = { code: 'big' }, small = { code: 'small' }, tap = (b, s) => tappedStop([big, small], [big], (x) => (x === big ? b : s))?.code;
   assert.equal(tap(10, 2), 'big');
@@ -300,16 +312,3 @@ test('map taps: big dots win when touched, small ones when they are nearer', () 
   assert.equal(tap(40, 30), undefined);
 });
 
-test('arrival board: the four closest starred buses, one card a line', () => {
-  const at = (code, lat, ...serves) => ({ code, name: code, lat, lon: -122.42, serves });
-  const stops = [at('in', 37.76, '14|1'), at('out', 37.761, '14|0'), at('x', 37.77, '9|1', '22|0', '5|1', '33|1')], me = { lat: 37.76, lon: -122.42 };
-  const line = (route, dir) => ({ route, dir, times: [{ t: 1 }] });
-  const due = { in: [line('14', 1)], out: [], x: [line('9', 1), line('22', 0), line('5', 1)] }, linesAt = (c) => due[c];
-  const favs = ['x', 'x|9|1', 'x|22|0', 'x|33|1', 'x|5|1', 'in|14|1', 'line:14'], cards = boardCards(favs, stops, me, linesAt);
-  assert.deepEqual(cards.map((c) => c.route), ['14', '9', '22', '33'], 'closest first; whole stops are left out, and a fifth bus');
-  assert.deepEqual(boardCards(favs, stops, null, linesAt).map((c) => c.route), ['9', '22', '33', '5'], 'no location: as starred');
-  assert.deepEqual(cards[0].rows.map((r) => [r.stop.code, r.dir, Boolean(r.line)]), [['in', 1, true], ['out', 0, false]]);
-  assert.equal(cards[3].rows[0].line, null, 'nothing due');
-  assert.equal(boardCards(['line:14'], stops, null, linesAt)[0].rows, null, 'no location yet');
-  assert.equal(boardCards(['x|9|1'], stops, me, () => undefined)[0].rows, null, 'still loading');
-});

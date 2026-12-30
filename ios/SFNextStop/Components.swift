@@ -3,7 +3,6 @@ import SwiftUI
 /// The bar at the top of every tab.
 struct TopBar: View {
     @Environment(AppModel.self) private var model
-    @State private var mapOpen = false
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "bus.fill").foregroundStyle(.white).frame(width: 36, height: 36).background(Color.ink, in: .rect(cornerRadius: 4)).accessibilityHidden(true)
@@ -12,13 +11,12 @@ struct TopBar: View {
                 Text("SF Next Stop").font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader)
             }
             Spacer()
-            Button("Map") { mapOpen = true }.buttonStyle(BoxButton(padding: 16)).disabled(model.stops.isEmpty)
+            Button("Map") { model.map = .init(stop: nil) }.buttonStyle(BoxButton(padding: 16)).disabled(model.stops.isEmpty)
         }
         .foregroundStyle(Color.ink)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Color.card.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) { Rule() }
-        .fullScreenCover(isPresented: $mapOpen) { FullMapView() }
     }
 }
 
@@ -107,11 +105,10 @@ struct WalkLink: View {
 }
 
 /// One line at a stop. Tapping it shows the stops ahead.
-struct LineRow<Below: View>: View {
+struct LineRow: View {
     @Environment(AppModel.self) private var model
     let row: StopRow, line: Line
     var leads = false
-    @ViewBuilder var below: Below
 
     private var key: String { Logic.lineKey(row.stop.code, line) }
 
@@ -152,7 +149,6 @@ struct LineRow<Below: View>: View {
                         .accessibilityHint(open == nil ? "Shows the stops ahead on the \(r.name)" : "Hides the stops ahead")
                     }
                 }
-                below.padding(.leading, 60)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(leads ? Color.tintRow : .card)
@@ -164,16 +160,15 @@ struct LineRow<Below: View>: View {
         .foregroundStyle(Color.ink)
     }
 
-    /// Where the line leads, its star is for the whole line. Under a stop, it's for the line there.
     private func star(_ r: Route) -> some View {
-        row.byLine ? StarButton(key: Logic.wholeLine(line.route), what: "the whole \(r.name) line")
-            : StarButton(key: key, what: "\(r.name) \(directionName(line.dir)) at \(row.stop.name)")
+        StarButton(key: key, what: "\(r.name) \(directionName(line.dir)) at \(row.stop.name)")
     }
 }
 
 struct AheadList: View {
     @Environment(AppModel.self) private var model
     let ahead: AppModel.Ahead
+    var leading: CGFloat = 74, trailing: CGFloat = 14
     var body: some View {
         let left = ahead.stops?.filter { $0.t > model.now - 30_000 }
         VStack(spacing: 0) {
@@ -188,7 +183,7 @@ struct AheadList: View {
                                     Spacer()
                                     Text("\(Logic.minutes(until: s.t, now: model.now)) min").font(.footnote.weight(s.live ? .semibold : .regular)).monospacedDigit().foregroundStyle(s.live ? Color.live : .soft)
                                 }
-                                .padding(.leading, 74).padding(.trailing, 14).frame(minHeight: 44).contentShape(.rect)
+                                .padding(.leading, leading).padding(.trailing, trailing).frame(minHeight: 44).contentShape(.rect)
                             }.buttonStyle(.plain).accessibilityHint("Shows departures near here")
                         }
                     }
@@ -196,7 +191,7 @@ struct AheadList: View {
                 .frame(height: min(220, CGFloat(left.count) * 44))
             } else {
                 Text(left != nil ? "No more stops after this one." : ahead.failed ? "Couldn't load the stops ahead. Close and reopen this line to try again." : "Loading stops…")
-                    .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 74).padding(.trailing, 14).padding(.vertical, 12)
+                    .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, leading).padding(.trailing, trailing).padding(.vertical, 12)
             }
         }
     }
@@ -245,7 +240,7 @@ struct AlertPanel: View {
     }
 }
 
-/// A stop and what's due there, or in the by-line views, a line and its closest stop.
+/// A stop and what's due there.
 struct StopCard: View {
     @Environment(AppModel.self) private var model
     let row: StopRow
@@ -255,28 +250,19 @@ struct StopCard: View {
         let on = model.tab == .nearby && model.chosen == row.stop.code
         let notices = Logic.stopAlerts(model.board?.alerts ?? [], at: row)
         VStack(alignment: .leading, spacing: 0) {
-            if row.byLine, let line = row.lines.first ?? row.idle.first {
-                LineRow(row: row, line: line) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) { name(on, .footnote.weight(.semibold)); meta }
-                        if !notices.isEmpty { StopNotices(alerts: notices) }
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 0) { name(on, .title3.weight(.bold)); StarButton(key: row.stop.code, what: "all of \(row.stop.name), stop \(row.stop.code)") }
-                    meta
-                }
-                .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).background(Color.cardHead)
-                if !notices.isEmpty { StopNotices(alerts: notices).padding(.horizontal, 14).padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading).background(Color.cardHead) }
-                ForEach(row.lines + row.idle, id: \.serviceKey) { line in
-                    Rule()
-                    LineRow(row: row, line: line, leads: row.lines.count > 1 && line.serviceKey == row.lines[0].serviceKey) { EmptyView() }
-                }
-                if row.known, row.lines.isEmpty, row.idle.isEmpty {
-                    Rule()
-                    Text("Nothing due in the next 90 minutes.").font(.subheadline).foregroundStyle(Color.soft).padding(14)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) { name(on, .title3.weight(.bold)); StarButton(key: row.stop.code, what: "all of \(row.stop.name), stop \(row.stop.code)") }
+                meta
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).background(Color.cardHead)
+            if !notices.isEmpty { StopNotices(alerts: notices).padding(.horizontal, 14).padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading).background(Color.cardHead) }
+            ForEach(row.lines + row.idle, id: \.serviceKey) { line in
+                Rule()
+                LineRow(row: row, line: line, leads: row.lines.count > 1 && line.serviceKey == row.lines[0].serviceKey)
+            }
+            if row.known, row.lines.isEmpty, row.idle.isEmpty {
+                Rule()
+                Text("Nothing due in the next 90 minutes.").font(.subheadline).foregroundStyle(Color.soft).padding(14)
             }
         }
         .foregroundStyle(Color.ink)
@@ -300,7 +286,7 @@ struct StopCard: View {
             if let dist = row.dist {
                 Text("\(Logic.distanceText(dist)), ")
                 WalkLink(stop: row.stop, dist: dist)
-                if !row.byLine { Text(", stop \(row.stop.code)") }
+                Text(", stop \(row.stop.code)")
             } else { Text("Stop \(row.stop.code)") }
         }.font(.footnote).foregroundStyle(Color.soft)
     }

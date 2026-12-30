@@ -40,6 +40,9 @@ struct LogicTests {
         let byLine = Logic.closestByLine([row(stop("x"), line("14R", 0, 1), line("14", 0, 1), line("5", 0, 1), line("14", 1, 1))]) { $0 }
         #expect(byLine.map { $0.lines[0].serviceKey } == ["5|0", "14|1", "14|0", "14R|0"])
         #expect(Set(byLine.map(\.id)).count == 4)
+        let due = Logic.closestByLine([row(stop("a"), line("14", 1, 9), line("14", 0, 3), line("9", 0, 5))]) { $0 }
+        #expect(Logic.sortSoonest(due).map { $0.lines[0].serviceKey } == ["14|0", "9|0", "14|1"])
+        #expect(Logic.lineCards(byLine).map { "\($0.route) \($0.rows.count)" } == ["5 1", "14 2", "14R 1"])
     }
 
     @Test func soonestPutsQuietStopsLast() {
@@ -81,16 +84,16 @@ struct LogicTests {
         #expect(rows[1].idle.first?.dir == 0)
         #expect(Logic.favoriteLines(["line:14"], stops, here) { _ in nil }.isEmpty)
     }
-
-    @Test func boardShowsTheFourClosest() {
-        let routes = ["1", "2", "3", "4", "5"]
-        let stops = routes.enumerated().map { stop("s\($1)", north: Double(500 - $0 * 100), serves: ["\($1)|0"]) }
-        let favorites = ["s1"] + routes.map { "line:\($0)" }
-        let cards = Logic.boardCards(favorites, stops, here) { _ in [] }
-        #expect(cards.map(\.route) == ["5", "4", "3", "2"])
-        #expect(Logic.boardCards(favorites, stops, nil) { _ in [] }.map(\.route) == ["1", "2", "3", "4"])
-        #expect(Logic.boardCards(["s1"], stops, here) { _ in [] }.isEmpty)
-        #expect(Logic.boardCards(["s1|1|0", "line:1"], stops, here) { _ in [] }.map(\.whole) == [true])
+    @Test func favoriteCardsJoinWholeLinesAndLinesAtAStop() {
+        let stops = [stop("near", north: 50, serves: ["14|1", "9|0"]), stop("far", north: 900, serves: ["14|1"])]
+        let due = ["near": [line("14", 1, 4)], "far": [line("14", 1, 9)]]
+        let show = { (origin: Origin?) in
+            Logic.favoriteCards(["near", "far|14|1", "near|9|0", "line:14", "near|14|1"], stops, origin) { due[$0] }
+                .map { c in c.route + c.rows.map { " \($0.stop.code)\($0.starredHere ? "*" : "")" }.joined() }
+        }
+        #expect(show(here) == ["14 far* near*", "9 near*"])
+        #expect(show(nil) == ["14 far* near*", "9 near*"])
+        #expect(Logic.favoriteCards(["line:14"], stops, here) { due[$0] }.map { $0.rows.map(\.starredHere) } == [[false]])
     }
 
     @Test func alertsOnlyForWhatIsListed() {

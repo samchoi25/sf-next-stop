@@ -33,11 +33,6 @@
 </header>
 
 <div id="nearby" class="wrap">
-<section id="board" aria-labelledby="board-title" hidden>
-  <div class="board-head"><h2 id="board-title">Arrival board</h2><a href="#favorites" id="board-all">All favorites</a></div>
-  <p id="board-note"></p>
-  <ul id="board-cards"></ul>
-</section>
 <div class="controls" id="controls">
   <div class="find">
     <form id="search" role="search">
@@ -54,8 +49,6 @@
     <label><input type="radio" name="sort" value="soonest"><span>Soonest</span></label>
     <label><input type="radio" name="sort" value="line"><span>Line</span></label>
   </fieldset>
-  <div class="view-options">
-  <button id="area-toggle" type="button" aria-expanded="true" aria-controls="area" hidden>Hide map</button>
   <label class="radius"><span class="sr">Show stops within</span>
     <select id="radius">
       <option value="400">¼ mile</option>
@@ -63,14 +56,6 @@
       <option value="1600">1 mile</option>
     </select>
   </label>
-  </div>
-  <div id="area" hidden>
-    <div id="area-map" class="map-view">
-      <img alt="">
-      <div id="area-dots"></div>
-      <p id="area-name" class="map-name" hidden></p>
-    </div>
-  </div>
   </div>
 </div>
 
@@ -87,7 +72,7 @@
   <div id="fav-alerts"></div>
   <h2 id="fav-lines-title">Lines</h2>
   <div id="fav-place"><p id="fav-where"></p><button id="fav-locate" type="button">Use my location</button></div>
-  <ol id="fav-lines"></ol>
+  <ol id="fav-lines" class="cards"></ol>
   <h2 id="fav-stops-title">Stops</h2>
   <ol id="fav-stops"></ol>
 </section>

@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops, boardCards } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteCards, favoriteLineStops } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -10,7 +10,7 @@ const store = {
 let all = [], routes = {}, mapsKey = '', mapFrame = null;
 let origin = null;       // { lat, lon, label } ; label is null for GPS
 let near = [];           // the stops we ask about
-let mapped = [];         // the ones in the list, marked on the close-up map
+let mapped = [];         // the ones in the list, marked on the map
 let board = null;        // last arrivals response
 let clockSkew = 0;       // server clock minus ours
 let error = '';
@@ -43,18 +43,16 @@ async function setOrigin(next) {
     return render();
   }
   pickStops();
-  if (view() === 'favorites' || view() === 'nearby') refreshFavorites(); // the closest stops may have changed
+  if (view() === 'favorites') refreshFavorites(); // the closest stops may have changed
 }
 
-let pinned = null; // a stop tapped on the map, listed even past the usual number
 const sortedBy = () => document.querySelector('[name=sort]:checked').value;
 const onlyClosest = () => sortedBy() === 'distance' && $('closest').checked;
 
 function pickStops() {
   if (!origin || !all.length) return;
   const codes = near.map((s) => s.code).join();
-  near = (sortedBy() === 'line' || onlyClosest() ? stopsForLines : nearby)(all, origin, Number($('radius').value));
-  if (pinned && !near.some((s) => s.code === pinned)) near.push(...nearby(all.filter((s) => s.code === pinned), origin, Number($('radius').value)));
+  near = (sortedBy() !== 'distance' || onlyClosest() ? stopsForLines : nearby)(all, origin, Number($('radius').value));
   render();
   if (near.map((s) => s.code).join() !== codes || !board) refresh();
 }
@@ -79,7 +77,6 @@ async function fetchBoard(codes) {
 
 async function refresh() {
   if (location.hash) return refreshTab();
-  refreshFavorites(); // for the arrival board
   if (!near.length) return;
   const mine = ++request;
   try {
@@ -97,7 +94,6 @@ async function refresh() {
       : "Couldn't load departures. Trying again shortly.";
   }
   renderView();
-  if (awaited && awaited === chosen && board?.stops[awaited]) { awaited = null; reveal(all.find((s) => s.code === chosen)); }
 }
 
 // Expanded lines: "stop|route|dir" -> { vehicle, stops, failed, stale, scroll, list }
@@ -119,6 +115,14 @@ async function loadAhead(key, stop, line) {
   if (expanded.get(key) !== row || row.vehicle !== vehicleId(first)) return; // closed, or a newer vehicle leads
   if (stops) row.stops = stops;
   row.failed = !stops && !row.stops;
+  renderView();
+}
+
+function toggleAhead(key, stop, line) {
+  if (!expanded.delete(key)) {
+    expanded.set(key, {});
+    loadAhead(key, stop, line);
+  }
   renderView();
 }
 
@@ -187,12 +191,10 @@ addEventListener('storage', (e) => { if (e.key === 'favorites') { favorites = re
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.6l6.5-.9z"/></svg>';
 function starButton(key, what) {
-  const b = el('button', { type: 'button', className: 'star', innerHTML: STAR, title: favorites.has(key) ? 'Remove from favorites' : 'Add to favorites', onclick: (e) => {
-    e.stopPropagation(); // the row underneath highlights its stop on the map
+  const b = el('button', { type: 'button', className: 'star', innerHTML: STAR, title: favorites.has(key) ? 'Remove from favorites' : 'Add to favorites', onclick: () => {
     if (!favorites.delete(key)) favorites.add(key);
     store.set('favorites', JSON.stringify([...favorites]));
     renderView();
-    if (view() === 'nearby') refreshFavorites();
   } });
   b.setAttribute('aria-pressed', String(favorites.has(key)));
   b.setAttribute('aria-label', `Favorite ${what}`);
@@ -203,18 +205,16 @@ const routeOf = (id) => routes[id] ?? { name: id, long: '', color: '444444', tex
 const directionOf = (line) => (line.dir === 1 ? 'Inbound' : 'Outbound');
 
 const lineStar = (route) => starButton(wholeLine(route), `the whole ${routeOf(route).name} line`);
-/** Where the line leads, its star is for the whole line. Under a stop, it's for the line there. */
-const starFor = (line, stop) => (stop.byLine ? lineStar(line.route)
-  : starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`));
+const lineAtStop = (line, stop) => starButton(lineKey(stop.code, line), `${routeOf(line.route).name} ${directionOf(line)} at ${stop.name}`);
 const titled = (className, title, star) => el('div', { className }, title, star);
 
 /** A starred line with nothing coming soon. */
-const idleRow = (line, stop, below = []) => el('li', {}, el('div', { className: 'line-row idle' }, el('div', { className: 'route-cell' }, routeBadge(routeOf(line.route))),
+const idleRow = (line, stop) => el('li', {}, el('div', { className: 'line-row idle' }, el('div', { className: 'route-cell' }, routeBadge(routeOf(line.route))),
   el('div', { className: 'dest' },
-    titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), starFor(line, stop)),
-    el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))), ...below);
+    titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), lineAtStop(line, stop)),
+    el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))));
 
-function lineRow(line, now, at, below = [], leads = false) {
+function lineRow(line, now, at, leads = false) {
   const stop = at.code;
   const r = routeOf(line.route);
   const mins = (t) => Math.max(0, Math.floor((t - now) / 60_000));
@@ -232,30 +232,25 @@ function lineRow(line, now, at, below = [], leads = false) {
   const key = lineKey(stop, line), row = expanded.get(key);
   const dest = first.dest || r.long;
   // The button covers the whole row; the star sits above it, since a button can't hold another.
-  const button = el('button', { type: 'button', className: 'line', onclick: () => {
-    if (expanded.delete(key)) return renderView();
-    expanded.set(key, {});
-    loadAhead(key, stop, line);
-    renderView();
-  } });
+  const button = el('button', { type: 'button', className: 'line', onclick: () => toggleAhead(key, stop, line) });
   button.setAttribute('aria-label', `Stops ahead on the ${r.name} to ${dest}`);
   button.setAttribute('aria-expanded', String(Boolean(row)));
   button.dataset.focus = key;
   const head = el('div', { className: 'line-row' }, button,
     el('div', { className: 'route-cell' }, badge, ...(leads ? [el('span', { className: 'next-tag', textContent: 'Next' })] : [])),
-    el('div', { className: 'dest' }, titled('dest-name', el('span', { textContent: dest.replaceAll('/', '/\u200b') }), starFor(line, at)), el('small', { textContent: direction })),
+    el('div', { className: 'dest' }, titled('dest-name', el('span', { textContent: dest.replaceAll('/', '/\u200b') }), lineAtStop(line, at)), el('small', { textContent: direction })),
     times, statusPill(first.live), el('span', { className: 'chevron' }));
   const className = leads ? 'is-next' : '';
-  if (!row) return el('li', { className }, head, ...below);
+  if (!row) return el('li', { className }, head);
   if (row.stale || row.vehicle !== vehicleId(first)) loadAhead(key, stop, line);
-  return el('li', { className }, head, ...below, aheadList(row, now));
+  return el('li', { className }, head, aheadList(row, now));
 }
 
-function stopRow(s, now, alerts) {
-  const placed = s.dist !== null; // favorites can be shown without a location
-  const walk = walkMinutes(s.dist ?? 0);
-  const map = el('a', {
-    href: placed ? walkingUrls(origin, s).google : '#',
+/** A walking time that opens directions in a maps app. */
+function walkLink(s) {
+  const walk = walkMinutes(s.dist);
+  const a = el('a', {
+    href: walkingUrls(origin, s).google,
     target: '_blank', rel: 'noopener noreferrer', textContent: `${walk} min walk`,
     onclick: (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || !$('walk').showModal) return; // let the link work normally
@@ -263,41 +258,88 @@ function stopRow(s, now, alerts) {
       showWalk(s, walk);
     },
   });
-  map.dataset.focus = 'walk';
-  map.setAttribute('aria-label', `${walk} min walk, choose a maps app for directions to ${s.name}`);
-  const title = el('button', { type: 'button', textContent: s.name, title: view() === 'nearby' ? 'Show on the map' : 'Show departures near here' });
-  if (view() !== 'nearby') title.onclick = () => { choose(s); goNearby(); };
-  title.dataset.focus = 'name';
-  if (s.byLine) { // the line comes first, with its stop underneath
-    const [line = s.idle[0]] = s.lines, own = stopAlerts(alerts, s.code).filter((a) => !a.routes.length || a.routes.includes(line.route));
-    const below = [
-      el('p', { className: 'meta' }, title, `, ${distanceText(s.dist)}, `, map),
+  a.dataset.focus = 'walk';
+  a.setAttribute('aria-label', `${walk} min walk, choose a maps app for directions to ${s.name}`);
+  return a;
+}
+/** A stop's name. Under Nearby it opens the map there; elsewhere it shows departures near it. */
+function stopName(s) {
+  const here = view() === 'nearby';
+  const b = el('button', { type: 'button', textContent: s.name, title: here ? 'Show on the map' : 'Show departures near here', onclick: () => {
+    if (!here) { choose(s); return goNearby(); }
+    chosen = s.code;
+    renderView();
+    openMap(s);
+  } });
+  b.dataset.focus = 'name';
+  return b;
+}
+/** Remembers which row this is, to find it again once the list is redrawn. */
+const marked = (row, code, group = '') => {
+  Object.assign(row.dataset, { code, group });
+  row.classList.toggle('chosen', view() === 'nearby' && code === chosen);
+  return row;
+};
+
+const cardTop = (dir, first) => el('div', { className: 'card-top' }, el('span', { className: 'label', textContent: directionOf({ dir }) }), ...(first ? [statusPill(first.live)] : []));
+const cardNext = (first, now) => {
+  const m = first && Math.max(0, Math.floor((first.t - now) / 60_000));
+  const next = el('span', { className: `next${first ? '' : ' none'}` }, !first ? 'None soon' : m === 0 ? 'Now' : String(m));
+  if (m) next.append(el('i', { textContent: ' min' }));
+  return next;
+};
+
+/**
+ * A line as a card, at its closest stops. Soonest has a card for each
+ * direction; Favorites adds the stops where the line is starred alone.
+ */
+function lineCard([route, stops], now, alerts) {
+  const r = routeOf(route);
+  const head = marked(el('div', { className: 'card-head' }, routeBadge(r), el('h2', { textContent: lineName(r.long) }), lineStar(route)), 'line', `${route} ${stops.map((s) => (s.lines[0] ?? s.idle[0]).dir)}`);
+  return el('li', { className: 'line-card' }, head, ...stops.map((s) => {
+    const [line = s.idle[0]] = s.lines, [first, ...rest] = line.times ?? [], key = lineKey(s.code, line), open = expanded.get(key);
+    const next = cardNext(first, now);
+    if (first) next.append(el('span', { className: 'chevron' }));
+    const times = el(first ? 'button' : 'div', { className: 'card-times', ...(first && { type: 'button', onclick: () => toggleAhead(key, s.code, line) }) }, cardTop(line.dir, first), next,
+      ...(rest.length ? [el('span', { className: 'later', textContent: `then ${rest.map((x) => Math.max(0, Math.floor((x.t - now) / 60_000))).join(', ')}` })] : []));
+    if (first) {
+      times.setAttribute('aria-expanded', String(Boolean(open)));
+      times.setAttribute('aria-description', 'Stops ahead');
+    }
+    times.dataset.focus = key;
+    const own = stopAlerts(alerts, s.code).filter((a) => !a.routes.length || a.routes.includes(route));
+    if (open && first && (open.stale || open.vehicle !== vehicleId(first))) loadAhead(key, s.code, line);
+    return marked(el('div', { className: 'card-row' }, times,
+      el('div', { className: 'card-name' }, stopName(s), ...(s.starred ? [lineAtStop(line, s)] : [])),
+      el('p', { className: 'meta' }, ...(s.dist === null ? [`Stop ${s.code}`] : [`${distanceText(s.dist)}, `, walkLink(s)])),
       ...(own.length ? [el('ul', { className: 'alerts at-stop' }, ...own.map((a) => alertItem(a)))] : []),
-    ];
-    return el('li', { className: `stop by-line${s.again ? ' again' : ''}` }, el('ul', {}, s.lines.length ? lineRow(line, now, s, below) : idleRow(line, s, below)));
-  }
+      ...(open && first ? [aheadList(open, now)] : [])), s.code, `${route} ${line.dir}`);
+  }));
+}
+
+function stopRow(s, now, alerts) {
+  const placed = s.dist !== null; // favorites can be shown without a location
+  const title = stopName(s);
   const row = el('li', { className: 'stop' }, el('div', { className: 'panel-head' },
     titled('stop-head', el('h2', {}, title), starButton(s.code, `all of ${s.name}, stop ${s.code}`)),
-    el('p', { className: 'meta' }, ...(placed ? [`${distanceText(s.dist)}, `, map, `, stop ${s.code}`] : [`Stop ${s.code}`]))));
+    el('p', { className: 'meta' }, ...(placed ? [`${distanceText(s.dist)}, `, walkLink(s), `, stop ${s.code}`] : [`Stop ${s.code}`]))));
   const mine = s.whole === false ? new Set([...s.lines, ...s.idle].map((l) => l.route)) : null; // only some of its lines are listed
   const notices = stopAlerts(alerts, s.code).filter((a) => !mine || !a.routes.length || a.routes.some((x) => mine.has(x)));
   if (notices.length) row.append(el('ul', { className: 'alerts at-stop' }, ...notices.map((a) => alertItem(a))));
-  if (s.lines.length || s.idle?.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l, i) => lineRow(l, now, s, [], i === 0 && s.lines.length > 1)), ...(s.idle ?? []).map((l) => idleRow(l, s))));
+  if (s.lines.length || s.idle?.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l, i) => lineRow(l, now, s, i === 0 && s.lines.length > 1)), ...(s.idle ?? []).map((l) => idleRow(l, s))));
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
-  return row;
+  return marked(row, s.code);
 }
 
-// The close-up map: a crop of the same image around the origin, with the stops in
-// the list marked. `chosen` was tapped and stays; `pointed` follows the mouse.
-let chosen = null, pointed = null;
+let chosen = null; // the stop last picked, marked in the list and on the map
 
 const MAX_SCALE = 4; // pixels per map unit
 /**
  * Makes a box showing the map image zoomable: pinch, wheel, and drag once zoomed.
- * `home` is the view it starts from and the furthest out it goes. While moving, the
+ * `home` is the furthest out it goes. While moving, the
  * drawn picture is just stretched; when it settles, that part is drawn again, sharp.
  */
-function mapViewer(box, { layer, always = false, changed = () => {} }) {
+function mapViewer(box, { layer, changed }) {
   let img = box.querySelector('img'), home = null, view = null, drawn = null, dots = [], timer = 0, job = 0, over = null;
   const hoverDot = el('span', { className: 'dot hovered', hidden: true });
   const full = (v) => v.w >= home.w * 0.999;
@@ -311,7 +353,6 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
       node.style.top = `${((p.y - view.y) / view.h) * 100}%`;
     }
     box.classList.toggle('zoomed', zoomed());
-    placeName();
     changed(zoomed());
   }
   async function draw() {
@@ -340,14 +381,11 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     const next = zoomView(view, factor, ...at(x, y), Math.min(home.w, box.clientWidth / MAX_SCALE), home.w);
     go(full(next) && factor <= 1 ? home : next); // all the way out is back to the start
   };
-  const middle = (v) => ({ x: v.x + v.w / 2, y: v.y + v.h / 2 });
-
   const pan = (dx, dy) => go({ ...view, x: view.x - (dx / box.clientWidth) * view.w, y: view.y - (dy / box.clientHeight) * view.h });
 
   box.addEventListener('wheel', (e) => {
     if (!view) return;
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
-    if (!always && dy >= 0 && !zoomed()) return; // already zoomed out: scroll the page
     e.preventDefault();
     zoom(Math.exp(-Math.max(-150, Math.min(150, dy)) * (e.ctrlKey ? 0.01 : 0.003)), e.clientX, e.clientY); // ctrl: a trackpad pinch
   }, { passive: false });
@@ -364,7 +402,6 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
   box.addEventListener('touchmove', (e) => {
     if (!view || !last) return;
     const now = touches(e);
-    if (now.n === 1 && !always && !zoomed()) return; // one finger scrolls the page until the map is zoomed
     if (e.cancelable) e.preventDefault();
     moved += Math.hypot(now.x - last.x, now.y - last.y) + Math.abs(now.gap - last.gap);
     if (now.n === last.n) {
@@ -405,9 +442,6 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
   return {
     get view() { return view; },
     zoom, pan, zoomed,
-    /** Moves a point to the middle at the same zoom; with none, the starting middle. */
-    center(p = middle(home)) { if (view) go({ ...view, x: p.x - view.w / 2, y: p.y - view.h / 2 }, 0); },
-    centeredOn(p) { const m = view && middle(view); return Boolean(m) && Math.hypot(m.x - p.x, m.y - p.y) < view.w * 0.01; },
     dots(list) { dots = list; layer.replaceChildren(...list.map((d) => d.node), hoverDot); if (view) paint(); },
     /** Colours the stop at a point as hovered, or none. */
     hover(p) {
@@ -417,147 +451,22 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
       hoverDot.style.left = `${((p.x - view.x) / view.w) * 100}%`;
       hoverDot.style.top = `${((p.y - view.y) / view.h) * 100}%`;
     },
-    /** Sets the starting view. A map someone has zoomed stays put unless `reset`. */
-    home(next, alt, reset = true) {
-      const same = home && ['x', 'y', 'w', 'h'].every((k) => home[k] === next[k]);
-      if (alt) img.alt = alt;
-      const held = zoomed() && !reset;
+    /** Sets the furthest view out, and the one to start from. */
+    home(next, start = next) {
       home = next;
-      if ((same || held) && !reset) return paint();
-      view = next;
+      view = start;
       paint();
       clearTimeout(timer);
       return draw();
     },
   };
 }
-const areaView = mapViewer($('area-map'), { layer: $('area-dots') });
-let areaKey = '';
-const areaKeyNow = () => [origin.label, $('radius').value, $('area-map').clientWidth].join('|');
-
-function drawArea() {
-  const box = $('area-map'), shut = store.get('map') === 'hidden';
-  $('area').hidden = !mapFrame || !origin || !mapCrop(mapFrame, origin, 400, 100, 100);
-  $('area-toggle').hidden = $('area').hidden;
-  $('area').classList.toggle('shut', shut);
-  $('area-toggle').textContent = shut ? 'Show map' : 'Hide map';
-  $('area-toggle').setAttribute('aria-expanded', String(!shut));
-  if ($('area').hidden || shut || !box.clientWidth) return markStop(); // the list still shows the choice
-  const home = mapCrop(mapFrame, origin, Number($('radius').value), box.clientWidth, box.clientHeight);
-  // Walking around shouldn't undo a zoom, but a new place, distance or size does.
-  const key = areaKeyNow();
-  areaView.home(home, `Map of the stops near ${origin.label ?? 'you'}`, key !== areaKey)?.catch(() => {});
-  areaKey = key;
-  const dot = (place, kind) => ({ node: el('span', { className: `dot ${kind}` }), p: onMap(mapFrame, place) });
-  areaView.dots([...mapped.map((s) => {
-    const d = dot(s, '');
-    d.node.dataset.code = s.code;
-    return d;
-  }), dot(origin, origin.label === null ? 'you' : 'place')]);
-  markStop();
-}
-
-/** The stop at a point on the close-up map: the one a click there would pick. */
-function areaStopAt({ clientX, clientY }) {
-  const crop = areaView.view;
-  if (!crop) return null;
-  const r = $('area-map').getBoundingClientRect(), scale = r.width / crop.w;
-  return tappedStop(all, mapped, (s) => {
-    const p = onMap(mapFrame, s);
-    return Math.hypot((p.x - crop.x) * scale - (clientX - r.left), (p.y - crop.y) * scale - (clientY - r.top));
-  });
-}
-
-/** Names the stop under the mouse, or else the active one, clear of its dot. */
-let mouse = null; // where it is over the close-up map
-function placeName() {
-  const under = mouse && areaStopAt(mouse), stop = under ?? mapped.find((s) => s.code === (pointed ?? chosen));
-  $('area-name').hidden = !stop;
-  $('area-name').textContent = stop?.name ?? '';
-  $('area-map').classList.toggle('on-stop', Boolean(under));
-  const over = under ?? (pointed && stop);
-  areaView.hover(mapFrame && over && over.code !== chosen ? onMap(mapFrame, over) : null);
-  if (!stop || !areaView.view) return;
-  const { y, h } = areaView.view;
-  $('area-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
-}
-$('area-map').addEventListener('pointermove', (e) => {
-  if (e.pointerType !== 'mouse') return;
-  mouse = { clientX: e.clientX, clientY: e.clientY };
-  placeName();
-});
-$('area-map').addEventListener('pointerleave', () => { mouse = null; placeName(); });
-
-function markStop() {
-  const stop = mapped.find((s) => s.code === chosen);
-  for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
-  placeName();
-  for (const row of $('stops').querySelectorAll('.stop')) {
-    const on = row.dataset.code === chosen;
-    row.classList.toggle('chosen', on);
-    row.querySelector('[data-focus=name]').setAttribute('aria-pressed', String(on));
-  }
-}
-
-$('stops').addEventListener('click', (e) => {
-  const code = e.target.closest('.stop')?.dataset.code;
-  if (!code) return;
-  // A tap on the name also brings the stop to the middle of the map. Tap again to clear it.
-  const stop = e.target.closest('[data-focus=name]') && mapped.find((s) => s.code === code);
-  const p = stop && !$('area').hidden && store.get('map') !== 'hidden' && areaView.view ? onMap(mapFrame, stop) : null;
-  const clear = Boolean(stop) && chosen === code && (!p || areaView.centeredOn(p));
-  chosen = clear ? null : code;
-  pointed = null;
-  if (p) areaView.center(clear ? undefined : p);
-  markStop();
-});
-$('stops').addEventListener('pointerover', (e) => {
-  if (e.pointerType !== 'mouse') return;
-  pointed = e.target.closest('.stop')?.dataset.code ?? null;
-  markStop();
-});
-$('stops').addEventListener('pointerleave', () => { pointed = null; markStop(); });
-$('area-map').addEventListener('click', (e) => {
-  const hit = areaStopAt(e);
-  if (hit) reveal(hit);
-});
-/** Lists a stop, loosening whichever filters hide it, and scrolls to it. */
-let awaited = null; // scroll again once its times are in, as rows above it grow
-function reveal(stop) {
-  if (!mapped.some((s) => s.code === stop.code)) {
-    const dist = metres(origin.lat, origin.lon, stop.lat, stop.lon);
-    const reach = [...$('radius').options].map((o) => Number(o.value)).find((m) => m >= dist);
-    if (!reach) { // further than any distance on offer: look from there instead
-      choose(stop);
-      chosen = awaited = stop.code; // listed once its times are in
-      return;
-    }
-    // These follow the tap, not a lasting choice, so they aren't saved.
-    if (reach > Number($('radius').value)) $('radius').value = String(reach);
-    if (sortedBy() === 'line') document.querySelector('[name=sort][value=distance]').checked = true;
-    $('closest').checked = false;
-    pinned = awaited = stop.code;
-    areaKey = areaKeyNow(); // keep the map where it was zoomed to
-    chosen = stop.code;
-    const before = request;
-    pickStops();
-    if (request === before) awaited = null; // nothing more to load
-  }
-  chosen = stop.code;
-  markStop();
-  scrollToChosen();
-}
-const scrollToChosen = () => document.querySelector(`#stops .stop[data-code="${chosen}"]`)?.scrollIntoView({ block: 'start' });
-for (const type of ['wheel', 'touchmove', 'keydown']) addEventListener(type, () => { awaited = null; }, { passive: true }); // you've moved on
-
-$('area-toggle').addEventListener('click', () => { store.set('map', store.get('map') === 'hidden' ? 'shown' : 'hidden'); drawArea(); });
-addEventListener('resize', () => { if (!location.hash) drawArea(); });
-
-// The fixed map image. It opens whole. A tap zooms to that spot; once the stops are
-// far enough apart to pick one, tapping a stop moves the location there.
+// The fixed map image. It opens around a stop, or the place being looked at, as far
+// out as the chosen distance. A tap zooms in until the stops are far enough apart to
+// pick one; then tapping a stop finds it in the list, or moves the location there.
 const PICK_SCALE = 1.2, TAP_SCALE = 2; // pixels per map unit
 let mapView = null, mapMouse = null; // where the mouse is over the full map
-mapView = mapViewer($('map-zoom'), { layer: $('map-dots'), always: true, changed(zoomed) {
+mapView = mapViewer($('map-zoom'), { layer: $('map-dots'), changed(zoomed) {
   const pick = canPick();
   $('map-out').hidden = !zoomed;
   $('map-zoom').classList.toggle('pick', pick);
@@ -570,29 +479,30 @@ function canPick() { return mapScale() >= PICK_SCALE; }
 /** The stop drawn at a point on the screen, if one is within a fingertip. */
 function stopAt(x, y) {
   const r = $('map-zoom').getBoundingClientRect(), v = mapView.view, scale = mapScale();
-  let best = null, gap = 22;
-  for (const s of all) {
-    const p = onMap(mapFrame, s), d = Math.hypot((p.x - v.x) * scale - (x - r.left), (p.y - v.y) * scale - (y - r.top));
-    if (d < gap) { best = s; gap = d; }
-  }
-  return best;
+  return tappedStop(all, canPick() ? mapped : [], (s) => {
+    const p = onMap(mapFrame, s);
+    return Math.hypot((p.x - v.x) * scale - (x - r.left), (p.y - v.y) * scale - (y - r.top));
+  });
 }
-/** Names the stop under the mouse, in whichever corner is clear of it. */
+/** Names the stop under the mouse, or else the chosen one, clear of its dot. */
 function nameOnMap() {
-  const stop = mapMouse && mapView?.view ? stopAt(mapMouse.x, mapMouse.y) : null;
+  const under = mapMouse && mapView?.view ? stopAt(mapMouse.x, mapMouse.y) : null;
+  const stop = under ?? (mapView?.view && canPick() ? mapped.find((s) => s.code === chosen) : null);
   $('map-name').hidden = !stop;
   $('map-name').textContent = stop?.name ?? '';
-  mapView?.hover(stop && stop.code !== chosen ? onMap(mapFrame, stop) : null);
+  mapView?.hover(under && under.code !== chosen ? onMap(mapFrame, under) : null);
   if (!stop) return;
   const { y, h } = mapView.view;
-  $('map-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
+  $('map-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.12); // the bottom has a button
 }
-function wholeMap(reset) {
+let mapStop = null; // the stop it was opened on
+function frameMap(whole = false) {
   const box = $('map-zoom'), scale = Math.min(box.clientWidth / mapFrame.width, box.clientHeight / mapFrame.height);
   const w = box.clientWidth / scale, h = box.clientHeight / scale;
-  return mapView.home({ x: (mapFrame.width - w) / 2, y: (mapFrame.height - h) / 2, w, h }, '', reset);
+  const city = { x: (mapFrame.width - w) / 2, y: (mapFrame.height - h) / 2, w, h }, center = mapStop ?? origin;
+  return mapView.home(city, (!whole && center && mapCrop(mapFrame, center, Number($('radius').value), box.clientWidth, box.clientHeight, MAX_SCALE)) || city);
 }
-/** Marks the full map: the chosen stop, the place being looked at, and you. */
+/** Marks the map: the stops in the list, the chosen one, the place being looked at, and you. */
 function markMap() {
   const stop = mapped.find((s) => s.code === chosen), dots = [];
   const add = (place, className, tag) => {
@@ -600,19 +510,23 @@ function markMap() {
     if (p.x < 0 || p.y < 0 || p.x > mapFrame.width || p.y > mapFrame.height) return; // out of town
     dots.push({ p, node: el('span', { className: `dot ${className}` }, ...(tag ? [el('b', { textContent: tag })] : [])) });
   };
+  for (const s of mapped) if (s !== stop) add(s, 'listed');
   if (origin && origin.label !== null) add(origin, 'place');
   if (stop) add(stop, 'chosen');
   const you = gps ?? (origin?.label === null ? origin : null);
   if (you) add(you, 'you', 'You');
   mapView.dots(dots);
 }
-$('map-show').addEventListener('click', async () => {
+async function openMap(stop = null) {
+  if (!mapFrame) return;
+  mapStop = stop;
   document.documentElement.classList.add('modal-open');
   $('map').showModal();
   markMap();
   relocate();
-  try { await wholeMap(true); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; }
-});
+  try { await frameMap(); } catch { $('map-hint').textContent = "Couldn't load the map. Close it and try again."; }
+}
+$('map-show').addEventListener('click', () => openMap());
 $('map-zoom').addEventListener('click', (e) => {
   const r = $('map-zoom').getBoundingClientRect(), byKey = e.detail === 0;
   const x = byKey ? r.left + r.width / 2 : e.clientX, y = byKey ? r.top + r.height / 2 : e.clientY;
@@ -621,9 +535,13 @@ $('map-zoom').addEventListener('click', (e) => {
   const stop = stopAt(x, y);
   if (!stop) return;
   $('map').close();
-  choose(stop);
+  const listed = mapped.some((s) => s.code === stop.code);
+  if (!listed) choose(stop);
   if (location.hash) goNearby();
-  scrollTo(0, 0);
+  if (!listed) return toListStart(true);
+  chosen = stop.code;
+  renderView();
+  document.querySelector(`#stops [data-code="${chosen}"]`)?.scrollIntoView({ block: 'start' });
 });
 $('map-zoom').addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse') return;
@@ -631,7 +549,7 @@ $('map-zoom').addEventListener('pointermove', (e) => {
   nameOnMap();
 });
 $('map-zoom').addEventListener('pointerleave', () => { mapMouse = null; nameOnMap(); });
-$('map-out').addEventListener('click', () => { wholeMap(true).catch(() => {}); $('map-zoom').focus({ preventScroll: true }); });
+$('map-out').addEventListener('click', () => { frameMap(true).catch(() => {}); $('map-zoom').focus({ preventScroll: true }); });
 $('map-zoom').addEventListener('keydown', (e) => {
   const r = $('map-zoom').getBoundingClientRect(), step = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
   const factor = { '+': 1.5, '=': 1.5, '-': 1 / 1.5 }[e.key];
@@ -647,7 +565,7 @@ $('map').addEventListener('close', () => {
   mapMouse = null;
   nameOnMap();
 });
-addEventListener('resize', () => { if ($('map').open) wholeMap(true).catch(() => {}); });
+addEventListener('resize', () => { if ($('map').open) frameMap().catch(() => {}); });
 
 let walkCode = null;
 function showWalk(s, minutes) {
@@ -670,58 +588,22 @@ $('walk').addEventListener('close', () => {
   if ($('walk').open) return; // reopened before this event arrived
   document.documentElement.classList.remove('modal-open');
   $('walk-map').replaceChildren();
-  document.querySelector(`#${view()} .stop[data-code="${walkCode}"] a`)?.focus({ preventScroll: true }); // the row may have been redrawn
+  document.querySelector(`#${view()} [data-code="${walkCode}"] .meta a`)?.focus({ preventScroll: true }); // the row may have been redrawn
 });
 
-/** Redraws a list of stops, keeping keyboard focus and each open line's scroll position. */
-function fillStops(box, list, now, alerts = []) {
+/** Redraws a list with what `rows` makes, keeping keyboard focus and each open line's scroll position. */
+function fillStops(box, rows) {
   for (const row of expanded.values()) if (row.list?.isConnected) row.scroll = row.list.scrollTop;
   const held = box.contains(document.activeElement) ? document.activeElement.closest('[data-focus]') : null, heldKey = held?.dataset.focus;
-  const { code, group } = held?.closest('.stop')?.dataset ?? {};
-  box.replaceChildren(...list.map((s) => {
-    const row = stopRow(s, now, alerts);
-    row.dataset.code = s.code;
-    const lead = s.lines[0] ?? s.idle?.[0];
-    row.dataset.group = s.byLine ? `${lead.route} ${lead.dir}` : '';
-    return row;
-  }));
+  const { code, group } = held?.closest('[data-code]')?.dataset ?? {};
+  box.replaceChildren(...rows());
   for (const row of expanded.values()) if (row.list && row.scroll) row.list.scrollTop = row.scroll;
   if (!code) return;
-  const row = box.querySelector(`.stop[data-code="${code}"][data-group="${group}"]`);
+  const row = box.querySelector(`[data-code="${code}"][data-group="${group}"]`);
   [...(row?.querySelectorAll('[data-focus]') ?? [])].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
 }
 
-/** The board is about where you really are, if that's known, rather than a place you looked up. */
-const boardPlace = () => gps ?? origin;
-/** The four closest starred buses, each a way into Favorites. */
-function renderBoard() {
-  const now = Date.now() + clockSkew;
-  const cards = all.length ? boardCards(favorites, all, boardPlace(), (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now)) : [];
-  $('board').hidden = !cards.length; // nothing starred, or only whole stops, which are under Favorites
-  const note = cards.some((c) => c.whole) && !boardPlace() ? 'Share your location to see your lines at the closest stops.'
-    : favError;
-  if ($('board-note').textContent !== note) $('board-note').textContent = note;
-  const held = document.activeElement?.closest('#board-cards a')?.dataset.route;
-  $('board-cards').replaceChildren(...cards.map(({ route, whole, rows }) => {
-    const r = routeOf(route);
-    const a = el('a', { href: '#favorites' }, el('div', { className: 'card-head' }, routeBadge(r), el('span', { textContent: lineName(r.long) })));
-    a.dataset.route = route;
-    if (!rows) a.append(el('p', { className: 'card-row' }, el('small', { textContent: whole && !boardPlace() ? 'Needs your location' : favError ? 'No times yet' : 'Loading…' })));
-    for (const { stop, dir, line } of rows ?? []) {
-      const first = line?.times[0], m = first && Math.max(0, Math.floor((first.t - now) / 60_000));
-      const next = el('span', { className: `next${first ? '' : ' none'}` }, !first ? 'None soon' : m === 0 ? 'Now' : String(m));
-      if (m) next.append(el('i', { textContent: ' min' }));
-      a.append(el('div', { className: 'card-row' },
-        el('div', { className: 'card-top' }, el('span', { className: 'label', textContent: directionOf({ dir }) }), ...(first ? [statusPill(first.live)] : [])),
-        next, el('small', { textContent: stop.name })));
-    }
-    return el('li', {}, a);
-  }));
-  if (held) $('board-cards').querySelector(`[data-route="${held}"]`)?.focus({ preventScroll: true });
-}
-
 function render() {
-  renderBoard();
   $('browse').hidden = !origin;
   $('q').placeholder = origin?.label ?? 'Address or intersection'; // the place being shown, if not where you are
   const now = Date.now() + clockSkew;
@@ -731,9 +613,10 @@ function render() {
   }));
   $('closest-row').hidden = !origin || by !== 'distance';
   const list = onlyClosest() ? closestStops(rows).map((s) => ({ ...s, whole: false, idle: [] }))
-    : by !== 'line' ? sortStops(rows, by)
-    : closestByLine(rows, (id) => routeOf(id).name).map((s, i, a) => ({ ...s, byLine: true, again: a[i - 1]?.lines[0].route === s.lines[0].route }));
-  mapped = by === 'line' || onlyClosest() ? near.filter((s) => list.some((x) => x.code === s.code)) : near;
+    : by === 'distance' ? sortStops(rows, by)
+    : by === 'line' ? closestByLine(rows, (id) => routeOf(id).name)
+    : sortStops(closestByLine(rows, (id) => routeOf(id).name), by);
+  mapped = by !== 'distance' || onlyClosest() ? near.filter((s) => list.some((x) => x.code === s.code)) : near;
 
   let status = error || placeError;
   if (!status && origin && all.length) {
@@ -756,16 +639,16 @@ function render() {
   $('near-alerts').replaceChildren(...alertPanel(general, render));
   if (heldAlerts) $('near-alerts').querySelector('button')?.focus({ preventScroll: true });
 
-  fillStops($('stops'), list, now, board?.alerts);
-  drawArea();
+  $('stops').classList.toggle('cards', by !== 'distance');
+  const alerts = board?.alerts ?? [];
+  const cards = by === 'line' ? lineCards(list) : list.map((s) => [s.lines[0]?.route, [s]]);
+  fillStops($('stops'), () => (by !== 'distance' ? cards.map((c) => lineCard(c, now, alerts)) : list.map((s) => stopRow(s, now, alerts))));
 }
 
 let gps = null; // where you last were, even while looking somewhere else
 function located({ coords }) {
   placeError = '';
-  const last = gps;
   gps = { lat: coords.latitude, lon: coords.longitude };
-  if (view() === 'nearby' && (!last || metres(last.lat, last.lon, gps.lat, gps.lon) > 25)) refreshFavorites();
   if ($('map').open) markMap();
 }
 /** Refreshes `gps` without ever prompting: only if location is already allowed. */
@@ -805,15 +688,15 @@ function locate() {
 }
 
 /** Search stays in reach while scrolling, so a new place starts its list from the first stop. */
-function toListStart() {
-  const start = $('board').hidden ? $('nearby').offsetTop : $('board').offsetTop + $('board').offsetHeight;
-  if (scrollY > start) scrollTo(0, start);
+function toListStart(always = false) {
+  const start = $('nearby').offsetTop;
+  if (always || scrollY > start) scrollTo(0, start);
 }
 function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   typing++;
   expanded.clear();
-  pinned = awaited = null;
+  chosen = null;
   asked = true;
   $('q').value = '';
   placeError = '';
@@ -878,7 +761,7 @@ function suggest() {
 }
 
 $('fav-locate').addEventListener('click', () => { asked = true; locate(); });
-$('locate').addEventListener('click', () => { areaKey = ''; locate(); toListStart(); }); // brings the map back to you
+$('locate').addEventListener('click', () => { chosen = null; locate(); toListStart(); });
 $('q').addEventListener('input', suggest);
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1012,51 +895,48 @@ let favBoard = null, favError = '', favRequest = 0;
 const hasLineFavorites = () => [...favorites].some((k) => k.startsWith('line:'));
 
 async function refreshFavorites() {
-  if (!favorites.size && view() === 'nearby') return;
   const mine = ++favRequest;
   try {
     await loaded;
     const known = new Set(all.map((s) => s.code));
     const codes = new Set([...favorites].map((k) => k.split('|')[0]).filter((c) => known.has(c)));
-    const place = view() === 'nearby' ? boardPlace() : origin;
-    if (place) favoriteLineStops(favorites, all, place).forEach((c) => codes.add(c));
+    if (origin) favoriteLineStops(favorites, all, origin).forEach((c) => codes.add(c));
     const data = await fetchBoard([...codes]);
     if (mine !== favRequest) return;
     favBoard = data;
     clockSkew = data.now - Date.now();
     for (const row of expanded.values()) row.stale = true;
     favError = '';
-    if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && (view() === 'favorites' || view() === 'nearby')) refreshFavorites(); }, 5000);
+    if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && view() === 'favorites') refreshFavorites(); }, 5000);
   } catch {
     if (mine !== favRequest) return;
     favError = favBoard ? "Couldn't refresh. These times may be out of date. Trying again shortly." : "Couldn't load your favorites. Trying again shortly.";
   }
-  if (view() === 'favorites' || view() === 'nearby') renderView();
+  renderFavorites();
 }
 
 function renderFavorites() {
   if (view() !== 'favorites') return;
   const now = Date.now() + clockSkew, byCode = new Map(all.map((s) => [s.code, s]));
   const linesAt = (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now);
-  const list = favoriteStops(favorites, (c) => byCode.get(c), linesAt)
+  const list = favoriteStops(favorites, (c) => byCode.get(c), linesAt).filter((s) => s.whole) // the rest are among the cards
     .map((s) => ({ ...s, dist: origin ? metres(origin.lat, origin.lon, s.lat, s.lon) : null }));
-  const lead = (s) => (s.lines[0] ?? s.idle[0]).route;
-  const lines = (origin ? favoriteLines(favorites, all, origin, linesAt) : []).map((s, i, a) => ({ ...s, byLine: true, again: i > 0 && lead(a[i - 1]) === lead(s) }));
+  const cards = favoriteCards(favorites, all, origin, linesAt), alerts = favBoard?.alerts ?? [];
   const status = !favorites.size ? 'No favorites yet. Star a line under Lines to see it at the closest stop to you. Under Nearby, star a stop to save all of it, or a line there to save it at that stop. Favorites are saved in this browser.'
     : favError || (!favBoard ? 'Loading departures…' : favBoard.livePending ? 'Showing scheduled times while live predictions load…'
       : !favBoard.live ? 'Live predictions are unavailable right now, so these are scheduled times.' : '');
   if ($('fav-status').textContent !== status) $('fav-status').textContent = status;
   $('fav-status').hidden = !status;
-  const starred = hasLineFavorites();
-  $('fav-lines-title').hidden = !starred;
-  $('fav-stops-title').hidden = !starred || !list.length;
+  const starred = hasLineFavorites(), anyLines = starred || cards.length > 0;
+  $('fav-lines-title').hidden = !anyLines;
+  $('fav-stops-title').hidden = !anyLines || !list.length;
   $('fav-place').hidden = !starred || Boolean(origin);
   $('fav-where').textContent = placeError || 'To show the closest stop on your starred lines, share your location.';
-  const both = [...lines, ...list], shown = new Set(both.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
-  const wide = wideAlerts(favBoard?.alerts ?? [], new Set(both.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
+  const both = [...cards.flatMap(([, stops]) => stops), ...list], shown = new Set(both.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
+  const wide = wideAlerts(alerts, new Set(both.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
   $('fav-alerts').replaceChildren(...alertPanel(wide, renderFavorites));
-  fillStops($('fav-lines'), lines, now, favBoard?.alerts);
-  fillStops($('fav-stops'), list, now, favBoard?.alerts);
+  fillStops($('fav-lines'), () => cards.map((c) => lineCard(c, now, alerts)));
+  fillStops($('fav-stops'), () => list.map((s) => stopRow(s, now, alerts)));
 }
 
 const VIEWS = {
@@ -1068,7 +948,6 @@ const renderView = () => VIEWS[view()][0]();
 const refreshTab = () => VIEWS[view()][1]();
 
 let asked = false;
-loaded.then(() => { if (view() === 'nearby') { renderView(); refreshFavorites(); } }, () => {}); // the board needn't wait for a location
 function showView() {
   for (const name of Object.keys(VIEWS)) {
     const on = name === view();

@@ -1,13 +1,14 @@
-import MapKit
 import SwiftUI
 
 struct NearbyView: View {
     @Environment(AppModel.self) private var model
-    @State private var target = MapTarget(region: .around(.init(latitude: 37.765, longitude: -122.44), radius: 400))
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var headerHeight: CGFloat = 0
+    private var columns: Int { textSize.isAccessibilitySize ? 1 : 2 }
 
     var body: some View {
-        let rows = model.nearbyRows, cards = model.boardCards
+        let rows = model.nearbyRows
+        let lines = model.sort == .distance ? [] : model.sort == .line ? Logic.lineCards(rows) : rows.map { LineCard(route: $0.lines[0].route, rows: [$0]) }
         GeometryReader { screen in
             ScrollViewReader { scroller in
                 let land = { (id: String) in
@@ -18,7 +19,6 @@ struct NearbyView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                        if !cards.isEmpty { ArrivalBoard(cards: cards).padding(.horizontal, 12).padding(.bottom, 4) }
                         Section {
                             Color.clear.frame(height: 1).id("start")
                             VStack(alignment: .leading, spacing: 12) {
@@ -29,57 +29,37 @@ struct NearbyView: View {
                                 if model.locationDenied, model.origin == nil { SettingsButton() }
                                 if model.origin != nil { AlertPanel(alerts: Logic.wideAlerts(model.board?.alerts ?? [], for: rows)) }
                             }.padding(.horizontal, 12).padding(.top, 12)
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                            if model.sort != .distance {
+                                ForEach(Array(stride(from: 0, to: lines.count, by: columns)), id: \.self) { i in
+                                    Color.clear.frame(height: i == 0 ? 12 : 8).id("cards \(i / columns)")
+                                    LineCardRow(cards: lines, start: i, columns: columns) { model.showOnMap($0) }.padding(.horizontal, 12)
+                                }
+                            } else { ForEach(rows) { row in
                                 // Scrolling lands on this, just above the card, clear of the pinned controls.
-                                Color.clear.frame(height: i > 0 && row.byLine && row.lines.first?.route == rows[i - 1].lines.first?.route ? 3 : 12).id("top \(row.stop.code)")
-                                StopCard(row: row) { pick(row.stop) }.padding(.horizontal, 12)
-                            }
+                                Color.clear.frame(height: 12).id("top \(row.stop.code)")
+                                StopCard(row: row) { model.showOnMap(row.stop) }.padding(.horizontal, 12)
+                            } }
                             AboutNotes().padding(.horizontal, 12).padding(.bottom, 24)
                         } header: {
-                            NearbyControls(rows: rows, target: target)
+                            NearbyControls()
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .refreshable { await model.refreshNow() }
-                .onChange(of: model.scrollTarget?.count) { if let code = model.scrollTarget?.code { _ = land("top \(code)") } }
+                .onChange(of: model.scrollTarget?.count) {
+                    guard let code = model.scrollTarget?.code else { return }
+                    let card = lines.firstIndex { $0.rows.contains { $0.stop.code == code } }
+                    _ = land(card.map { "cards \($0 / columns)" } ?? "top \(code)")
+                }
                 .onChange(of: model.restarts) { _ = land("start") }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { TopBar() }
         .background(Color.page)
-        .onChange(of: home, initial: true) { recenter() }
     }
 
-    private struct Home: Equatable { let label: String?, lat: Double, lon: Double, radius: Double, located: Bool }
-    /// Walking around shouldn't move a map someone has moved, but a new place or distance does.
-    private var home: Home {
-        let o = model.origin, fixed = o?.label != nil
-        return Home(label: o?.label, lat: fixed ? o!.lat : 0, lon: fixed ? o!.lon : 0, radius: model.mapRadius, located: o != nil)
-    }
-    private func recenter() {
-        guard let origin = model.origin else { return }
-        target.move(to: .around(origin.coordinate, radius: model.mapRadius))
-    }
-
-    /// Marks a stop and brings it to the middle of the map. Again clears it.
-    private func pick(_ stop: Stop) {
-        withAnimation {
-            if model.chosen == stop.code { model.chosen = nil; recenter() } else {
-                model.chosen = stop.code
-                target.move(to: .around(stop.coordinate, radius: model.mapRadius))
-            }
-        }
-    }
-}
-
-extension MKCoordinateRegion {
-    /// Everything within `radius`, but never so close that it loses its surroundings.
-    static func around(_ center: CLLocationCoordinate2D, radius: Double) -> MKCoordinateRegion {
-        let size = max(1200, radius * 2.24)
-        return .init(center: center, latitudinalMeters: size, longitudinalMeters: size)
-    }
 }
 
 struct SettingsButton: View {
@@ -87,11 +67,9 @@ struct SettingsButton: View {
     var body: some View { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(BoxButton()) }
 }
 
-/// Search, sort and the close-up map stay in reach while the list scrolls.
+/// Search and sort stay in reach while the list scrolls.
 struct NearbyControls: View {
     @Environment(AppModel.self) private var model
-    let rows: [StopRow]
-    let target: MapTarget
     @State private var query = ""
     @State private var matches: [Place] = []
     @State private var searched = ""
@@ -116,10 +94,9 @@ struct NearbyControls: View {
             if searching { results } else if model.origin != nil {
                 HStack(spacing: 6) {
                     ForEach(SortOrder.allCases, id: \.self) { s in
-                        Button(s.rawValue) { model.setSort(s) }.buttonStyle(BoxButton(selected: model.sort == s, padding: 9)).accessibilityAddTraits(model.sort == s ? .isSelected : [])
+                        Button(s.rawValue) { model.setSort(s) }.buttonStyle(BoxButton(selected: model.sort == s, padding: 12)).accessibilityAddTraits(model.sort == s ? .isSelected : [])
                     }
                     Spacer(minLength: 0)
-                    Button(model.mapShown ? "Hide map" : "Show map") { model.mapShown.toggle() }.font(.footnote.weight(.semibold)).foregroundStyle(Color.link).frame(minHeight: 44)
                     Menu {
                         Picker("Distance", selection: Binding { model.radius } set: { model.setRadius($0) }) { ForEach(AppModel.radii, id: \.metres) { Text($0.name).tag($0.metres) } }
                     } label: {
@@ -127,7 +104,6 @@ struct NearbyControls: View {
                             .font(.footnote.weight(.semibold)).foregroundStyle(Color.ink).frame(minHeight: 44)
                     }.accessibilityLabel("How far to look").accessibilityValue(AppModel.radii.first { $0.metres == model.radius }?.name ?? "")
                 }.lineLimit(1).minimumScaleFactor(0.8)
-                if model.mapShown { StopMap(target: target, listed: rows.map(\.stop)) { model.reveal($0) }.frame(height: 192).card() }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -168,48 +144,99 @@ struct NearbyControls: View {
     }
 }
 
-/// Your closest starred buses at a glance.
-struct ArrivalBoard: View {
-    @Environment(AppModel.self) private var model
-    let cards: [BoardCard]
+/// The top of a card about one line.
+struct CardHead<Trailing: View>: View {
+    let route: Route
+    @ViewBuilder var trailing: Trailing
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Arrival board").sectionTitle()
-                Spacer()
-                Button { model.tab = .favorites } label: { Text("All favorites").font(.footnote).underline().foregroundStyle(Color.link).frame(minHeight: 44) }
+        HStack(spacing: 0) {
+            RouteBadge(route: route).padding(.trailing, 8)
+            Text(Logic.lineName(route.long).replacingOccurrences(of: "-", with: "-\u{200B}")).font(.subheadline.weight(.bold)).multilineTextAlignment(.leading).lineLimit(3).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            trailing
+        }.padding(.leading, 12).padding(.trailing, 2).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).background(Color.cardHead)
+    }
+}
+
+struct CardLabel: View {
+    let dir: Int, first: Arrival?
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { name; Spacer(minLength: 0); pill }
+            VStack(alignment: .leading, spacing: 3) { name; pill }
+        }
+    }
+    private var name: some View { Text(directionName(dir)).font(.caption2.weight(.bold)).tracking(0.6).textCase(.uppercase).foregroundStyle(Color.soft).lineLimit(1) }
+    @ViewBuilder private var pill: some View { if let first { StatusPill(live: first.live) } }
+}
+
+/// Cards side by side, the same height.
+struct LineCardRow: View {
+    let cards: [LineCard], start: Int, columns: Int
+    let onName: (Stop) -> Void
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(start..<start + columns, id: \.self) { n in
+                if n < cards.count { LineCardView(card: cards[n], onName: onName) } else { Color.clear }
             }
-            if model.boardPlace == nil, cards.contains(where: \.whole) { Note(text: "Share your location to see your lines at the closest stops.") }
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(Array(stride(from: 0, to: cards.count, by: 2)), id: \.self) { i in
-                    GridRow { card(cards[i]); if i + 1 < cards.count { card(cards[i + 1]) } }
-                }
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A line as a card, at its closest stops. Soonest has a card for
+/// each direction; Favorites adds the stops where the line is starred alone.
+struct LineCardView: View {
+    @Environment(AppModel.self) private var model
+    let card: LineCard
+    let onName: (Stop) -> Void
+    var body: some View {
+        let r = model.route(card.route)
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(route: r) { StarButton(key: Logic.wholeLine(card.route), what: "the whole \(r.name) line").padding(.leading, -4) }
+            ForEach(card.rows) { row in
+                Rule()
+                direction(row, row.lines.first ?? row.idle[0], r)
             }
-        }.foregroundStyle(Color.ink).padding(.top, 4)
+            Spacer(minLength: 0)
+        }.foregroundStyle(Color.ink).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
     }
 
-    private func card(_ c: BoardCard) -> some View {
-        let r = model.route(c.route)
-        return Button { model.tab = .favorites } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) { RouteBadge(route: r); Text(Logic.lineName(r.long)).font(.subheadline.weight(.bold)).multilineTextAlignment(.leading).lineLimit(2).minimumScaleFactor(0.8) }
-                    .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).background(Color.cardHead)
-                if let rows = c.rows {
-                    ForEach(rows, id: \.self) { row in
-                        let first = row.line?.times.first
-                        Rule()
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack { Text(directionName(row.dir)).font(.caption2.weight(.bold)).tracking(0.6).textCase(.uppercase).foregroundStyle(Color.soft).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 2); if let first { StatusPill(live: first.live) } }
-                            if let first { MinutesText(minutes: Logic.minutes(until: first.t, now: model.now)) } else { Text("None soon").font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft) }
-                            Text(row.stop.name).font(.caption).foregroundStyle(Color.soft).multilineTextAlignment(.leading)
-                        }.padding(12)
+    @ViewBuilder private func direction(_ row: StopRow, _ line: Line, _ r: Route) -> some View {
+        let key = Logic.lineKey(row.stop.code, line), open = model.ahead[key], first = line.times.first
+        let notices = Logic.stopAlerts(model.board?.alerts ?? [], at: row)
+        VStack(alignment: .leading, spacing: 3) {
+            if let first { Button { model.toggleAhead(key) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    CardLabel(dir: line.dir, first: first)
+                    HStack {
+                        MinutesText(minutes: Logic.minutes(until: first.t, now: model.now))
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Color.soft).rotationEffect(.degrees(open == nil ? 0 : 180))
                     }
-                } else {
-                    Rule()
-                    Text(c.whole && model.boardPlace == nil ? "Needs your location" : model.boardError.isEmpty ? "Loading…" : "No times yet").font(.caption).foregroundStyle(Color.soft).padding(12)
+                    if line.times.count > 1 {
+                        Text("then " + line.times.dropFirst().map { String(Logic.minutes(until: $0.t, now: model.now)) }.joined(separator: ", ")).font(.caption).monospacedDigit().foregroundStyle(Color.soft)
+                    }
+                }.contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityHint(open == nil ? "Shows the stops ahead on the \(r.name)" : "Hides the stops ahead") } else {
+                CardLabel(dir: line.dir, first: nil)
+                Text("None soon").font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            }
+            HStack(spacing: 0) { Button { onName(row.stop) } label: {
+                HStack(spacing: 6) {
+                    if model.tab == .nearby, model.chosen == row.stop.code { Circle().fill(Color.picked).overlay { Circle().strokeBorder(Color.ink, lineWidth: 2) }.frame(width: 12, height: 12) }
+                    Text(row.stop.name).font(.footnote.weight(.semibold)).multilineTextAlignment(.leading)
+                }.frame(minHeight: 30).contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityHint(model.tab == .nearby ? "Shows it on the map" : "Shows departures near here")
+                if row.starredHere {
+                    Spacer(minLength: 0)
+                    StarButton(key: key, what: "\(r.name) \(directionName(line.dir)) at \(row.stop.name)").padding(.trailing, -12)
                 }
-                Spacer(minLength: 0)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
-        }.buttonStyle(.plain).accessibilityHint("Opens your favorites")
+            }
+            if let dist = row.dist {
+                HStack(spacing: 0) { Text("\(Logic.distanceText(dist)), "); WalkLink(stop: row.stop, dist: dist) }.font(.caption).foregroundStyle(Color.soft)
+            }
+            if !notices.isEmpty { StopNotices(alerts: notices).padding(.top, 6) }
+        }.padding(12)
+        if let open { AheadList(ahead: open, leading: 12, trailing: 12) }
     }
 }

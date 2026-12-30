@@ -15,16 +15,17 @@ struct StopRow: Identifiable, Hashable, Sendable {
     /// False when only some of its lines are listed.
     var whole = true
     var byLine = false
+    /// The line is starred at this very stop.
+    var starredHere = false
     var id: String { byLine ? "\(stop.code)|\((lines.first ?? idle.first)?.serviceKey ?? "")" : stop.code }
     var routes: Set<String> { Set((lines + idle).map(\.route)) }
 }
 
-struct BoardCard: Identifiable, Hashable, Sendable {
-    struct Row: Hashable, Sendable { let stop: Stop, dir: Int, line: Line? }
-    let route: String, whole: Bool
-    /// Nil while loading, or with no location to find the closest stops from.
-    let rows: [Row]?
-    var id: String { route }
+/// A line at its closest stop, in one direction or both.
+struct LineCard: Identifiable, Hashable, Sendable {
+    let route: String
+    var rows: [StopRow]
+    var id: String { rows.map(\.id).joined(separator: " ") }
 }
 
 enum Logic {
@@ -77,6 +78,14 @@ enum Logic {
                 let (x, y) = (a.lines[0], b.lines[0])
                 return x.route == y.route ? x.dir > y.dir : name(x.route).localizedStandardCompare(name(y.route)) == .orderedAscending
             }
+    }
+
+    /// By-line rows as cards, one a line.
+    static func lineCards(_ rows: [StopRow]) -> [LineCard] {
+        rows.reduce(into: []) { cards, r in
+            let route = r.lines[0].route
+            if cards.last?.route == route { cards[cards.count - 1].rows.append(r) } else { cards.append(LineCard(route: route, rows: [r])) }
+        }
     }
 
     /// The stops worth asking about for those views: the nearest ones, plus the
@@ -206,39 +215,26 @@ enum Logic {
         }
     }
 
-    /// The arrival board: the few starred buses that stop closest to `origin`, nearest
-    /// first, one card each. Without an origin, in the order they were starred.
-    static func boardCards(_ favorites: [String], _ stops: [Stop], _ origin: Origin?, linesAt: (String) -> [Line]?, max: Int = 4) -> [BoardCard] {
-        let whole = Set(starredLines(favorites))
-        var order: [String] = [], spots: [String: [(stop: Stop, dir: Int)]] = [:]
+    /// Every starred line as a card, in the order they were starred: a whole line at its
+    /// closest stops, plus any stops where it's starred alone. Leaves out what's still loading.
+    static func favoriteCards(_ favorites: [String], _ stops: [Stop], _ origin: Origin?, linesAt: (String) -> [Line]?) -> [LineCard] {
+        var cards: [LineCard] = []
+        func add(_ route: String, _ row: StopRow) {
+            let c = cards.firstIndex { $0.route == route } ?? { cards.append(LineCard(route: route, rows: [])); return cards.count - 1 }()
+            if let r = cards[c].rows.firstIndex(where: { $0.id == row.id }) { cards[c].rows[r].starredHere = row.starredHere || cards[c].rows[r].starredHere } else { cards[c].rows.append(row) }
+        }
         for key in favorites where !key.isEmpty {
             if key.hasPrefix("line:") {
-                let route = String(key.dropFirst(5))
-                if spots.updateValue([], forKey: route) == nil { order.append(route) }
+                if let origin { for row in favoriteLines([key], stops, origin, linesAt: linesAt) { add(String(key.dropFirst(5)), row) } }
                 continue
             }
-            let (code, line) = parts(key)
-            guard let line, let stop = stops.first(where: { $0.code == code }) else { continue } // a whole stop isn't one bus
-            if spots[line.route] == nil { order.append(line.route); spots[line.route] = [] }
-            if !whole.contains(line.route) { spots[line.route]!.append((stop, line.dir)) }
+            let (code, starred) = parts(key)
+            guard let starred, let stop = stops.first(where: { $0.code == code }), let due = linesAt(code) else { continue }
+            let line = due.first { $0.serviceKey == starred.serviceKey }
+            add(starred.route, StopRow(stop: stop, dist: origin.map { metres($0, stop) }, lines: line.map { [$0] } ?? [], idle: line == nil ? [starred] : [], whole: false, byLine: true, starredHere: true))
         }
-        if let origin {
-            let gaps = Dictionary(uniqueKeysWithValues: order.map { route -> (String, Double) in
-                let gaps = whole.contains(route) ? [1, 0].flatMap { boardingStops(stops, origin, route, $0).compactMap(\.dist) } : spots[route]!.map { metres(origin, $0.stop) }
-                return (route, gaps.min() ?? .infinity)
-            })
-            order = order.enumerated().sorted { gaps[$0.element]! == gaps[$1.element]! ? $0.offset < $1.offset : gaps[$0.element]! < gaps[$1.element]! }.map(\.element)
-        }
-        return order.prefix(max).map { route in
-            if whole.contains(route) {
-                let rows = origin.map { favoriteLines([wholeLine(route)], stops, $0, linesAt: linesAt) } ?? []
-                return BoardCard(route: route, whole: true, rows: rows.isEmpty ? nil : rows.map { .init(stop: $0.stop, dir: ($0.lines.first ?? $0.idle[0]).dir, line: $0.lines.first) })
-            }
-            let mine = spots[route]!
-            guard mine.allSatisfy({ linesAt($0.stop.code) != nil }) else { return BoardCard(route: route, whole: false, rows: nil) }
-            return BoardCard(route: route, whole: false, rows: mine.prefix(2).map { s in
-                .init(stop: s.stop, dir: s.dir, line: linesAt(s.stop.code)?.first { $0.route == route && $0.dir == s.dir })
-            })
+        return cards.map { c in // inbound first
+            LineCard(route: c.route, rows: [1, 0].flatMap { dir in c.rows.filter { ($0.lines.first ?? $0.idle[0]).dir == dir } })
         }
     }
 

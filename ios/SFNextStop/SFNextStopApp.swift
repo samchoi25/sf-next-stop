@@ -26,5 +26,6 @@ struct RootView: View {
             AlertsView().tabItem { Label("Alerts", systemImage: "exclamationmark.triangle") }.tag(AppModel.Tab.alerts)
         }
         .tint(.ink)
+        .fullScreenCover(item: $model.map) { FullMapView(stop: $0.stop) }
     }
 }

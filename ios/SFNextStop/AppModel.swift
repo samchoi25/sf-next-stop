@@ -29,9 +29,13 @@ final class AppModel {
     private(set) var sort: SortOrder
     private(set) var closestOnly: Bool
     private(set) var radius: Double
-    /// The distance the map is framed for. A stop tapped further out widens the list, not the map.
-    private(set) var mapRadius: Double
-    var mapShown: Bool { didSet { save(mapShown, "mapShown") } }
+    /// The map, when it's open: around a stop, or around where you're looking.
+    struct OpenMap: Identifiable {
+        let id = UUID()
+        let stop: Stop?
+        init(stop: Stop?) { self.stop = stop }
+    }
+    var map: OpenMap?
 
     /// The stop marked on the map and in the list.
     var chosen: String?
@@ -39,7 +43,6 @@ final class AppModel {
     private(set) var scrollTarget: (code: String, count: Int)?
     /// Bumped to go back to the start of the list.
     private(set) var restarts = 0
-    private var pinned: String?
 
     private(set) var favorites: [String]
 
@@ -61,8 +64,6 @@ final class AppModel {
         let saved = defaults.double(forKey: "radius")
         let metres = Self.radii.contains { $0.metres == saved } ? saved : 400
         radius = metres
-        mapRadius = metres
-        mapShown = defaults.object(forKey: "mapShown") as? Bool ?? true
         favorites = defaults.stringArray(forKey: "favorites") ?? []
         locator.changed = { [weak self] in self?.locationChanged($0) }
     }
@@ -73,7 +74,7 @@ final class AppModel {
 
     /// Runs while the app is in front: ticks the countdowns and refreshes twice a minute.
     func run() async {
-        if locator.allowed, !following, origin == nil { useMyLocation(asked: false) }
+        if locator.allowed, !following, origin == nil { useMyLocation() }
         await loadNetwork()
         refresh()
         var ticks = 0
@@ -108,13 +109,12 @@ final class AppModel {
 
     // MARK: Location
 
-    /// `asked` is false when it starts by itself, which leaves the arrival board in view.
-    func useMyLocation(asked: Bool = true) {
+    func useMyLocation() {
         following = true
         locationError = ""
         locating = true
         clearChoice()
-        if asked { restart() }
+        restart()
         if let gps { origin = gps; locating = false; pickStops() }
         locator.start()
     }
@@ -127,7 +127,7 @@ final class AppModel {
             guard moved else { return }
             gps = Origin(lat: c.latitude, lon: c.longitude)
             locationError = ""
-            if following { origin = gps; pickStops() } else { refresh() } // the arrival board follows you
+            if following { origin = gps; pickStops() }
         case .denied:
             following = false
             locationError = "Location is off for this app. Turn it on in Settings, or search for an address."
@@ -149,22 +149,19 @@ final class AppModel {
         restart()
         pickStops()
     }
-    private func restart() { mapRadius = radius; restarts += 1 }
-    private func clearChoice() { chosen = nil; pinned = nil; scrollTarget = nil }
+    private func restart() { restarts += 1 }
+    private func clearChoice() { chosen = nil; scrollTarget = nil }
 
     // MARK: The nearby list
 
-    func setRadius(_ metres: Double) { radius = metres; mapRadius = metres; save(metres, "radius"); pickStops() }
+    func setRadius(_ metres: Double) { radius = metres; save(metres, "radius"); pickStops() }
     func setSort(_ order: SortOrder) { sort = order; save(order.rawValue, "sort"); pickStops() }
     func setClosestOnly(_ on: Bool) { closestOnly = on; save(on, "closestOnly"); pickStops() }
 
     private func pickStops() {
         guard let origin, !stops.isEmpty else { return }
         let before = near.map(\.stop.code)
-        near = sort == .line || onlyClosest ? Logic.stopsForLines(stops, origin, radius: radius) : Logic.nearby(stops, origin, radius: radius)
-        if let pinned, let stop = stopByCode[pinned], !near.contains(where: { $0.stop.code == pinned }) {
-            near += Logic.nearby([stop], origin, radius: radius)
-        }
+        near = sort != .distance || onlyClosest ? Logic.stopsForLines(stops, origin, radius: radius) : Logic.nearby(stops, origin, radius: radius)
         if near.map(\.stop.code) != before || board == nil { refresh() }
     }
     var onlyClosest: Bool { sort == .distance && closestOnly }
@@ -183,7 +180,7 @@ final class AppModel {
         if onlyClosest { return Logic.closestStops(rows) }
         switch sort {
         case .distance: return rows
-        case .soonest: return Logic.sortSoonest(rows)
+        case .soonest: return Logic.sortSoonest(Logic.closestByLine(rows) { route($0).name })
         case .line: return Logic.closestByLine(rows) { route($0).name }
         }
     }
@@ -207,25 +204,17 @@ final class AppModel {
         return board.livePending ? "Showing scheduled times while live predictions load…" : "Live predictions are unavailable right now, so these are scheduled times."
     }
 
-    /// Lists a stop tapped on the map, loosening whatever hides it, and scrolls to it.
-    func reveal(_ stop: Stop) {
-        guard let origin else { return }
-        if !nearbyRows.contains(where: { $0.stop.code == stop.code }) {
-            let dist = Logic.metres(origin, stop)
-            guard let reach = Self.radii.first(where: { $0.metres >= dist })?.metres else { // too far to list: look from there instead
-                choose(lat: stop.lat, lon: stop.lon, name: stop.name)
-                chosen = stop.code
-                return
-            }
-            pinned = stop.code
-            // These follow the tap, not a lasting choice, so they aren't saved.
-            if reach > radius { radius = reach }
-            if sort == .line { sort = .distance }
-            closestOnly = false
-            pickStops()
-        }
+    /// A stop tapped on the map: scrolls to it if it's listed, or else looks from there.
+    func pick(_ stop: Stop) {
+        map = nil
+        guard nearbyRows.contains(where: { $0.stop.code == stop.code }) else { return choose(lat: stop.lat, lon: stop.lon, name: stop.name) }
+        tab = .nearby
         chosen = stop.code
         scrollTarget = (stop.code, (scrollTarget?.count ?? 0) + 1)
+    }
+    func showOnMap(_ stop: Stop) {
+        chosen = stop.code
+        map = OpenMap(stop: stop)
     }
 
     // MARK: Favorites
@@ -236,11 +225,10 @@ final class AppModel {
         save(favorites, "favorites")
         refresh()
     }
-    var boardPlace: Origin? { gps ?? origin }
-    var boardCards: [BoardCard] { stops.isEmpty ? [] : Logic.boardCards(favorites, stops, boardPlace, linesAt: linesAt) }
-    var favoriteLineRows: [StopRow] { origin.map { Logic.favoriteLines(favorites, stops, $0, linesAt: linesAt) } ?? [] }
+    var favoriteCards: [LineCard] { Logic.favoriteCards(favorites, stops, origin, linesAt: linesAt) }
+    /// Whole stops; lines starred at a stop are among the cards.
     var favoriteStopRows: [StopRow] {
-        Logic.favoriteStops(favorites, stop: { stopByCode[$0] }, linesAt: linesAt).map { r in
+        Logic.favoriteStops(favorites, stop: { stopByCode[$0] }, linesAt: linesAt).filter(\.whole).map { r in
             var r = r
             r.dist = origin.map { Logic.metres($0, r.stop) }
             return r
@@ -252,7 +240,7 @@ final class AppModel {
     private var wanted: [String] {
         var codes = near.map(\.stop.code)
         codes += favorites.compactMap { $0.hasPrefix("line:") ? nil : $0.split(separator: "|").first.map(String.init) }.filter { stopByCode[$0] != nil }
-        for place in [boardPlace, origin].compactMap({ $0 }) { codes += Logic.favoriteLineStops(favorites, stops, place).sorted() }
+        if let origin { codes += Logic.favoriteLineStops(favorites, stops, origin).sorted() }
         var seen = Set<String>()
         return codes.filter { seen.insert($0).inserted }
     }

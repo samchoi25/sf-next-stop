@@ -24,9 +24,9 @@ struct StopMap: View {
         let chosen = model.chosen.flatMap { model.stopByCode[$0] }
         MapCanvas(target: target, stops: model.stops, listed: listed, lines: model.routeLines, chosen: chosen, place: model.origin.flatMap { $0.label == nil ? nil : $0 }, you: model.gps, onTap: onTap)
             .accessibilityLabel("Map of stops")
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .topLeading) {
                 if let chosen {
-                    Text(chosen.name).font(.caption.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4).background(Color.ink, in: .rect(cornerRadius: 3)).padding(6).allowsHitTesting(false)
+                    Text(chosen.name).font(.caption.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4).background(Color.ink, in: .rect(cornerRadius: 3)).padding(10).allowsHitTesting(false)
                 }
             }
     }
@@ -192,29 +192,41 @@ private struct MapCanvas: UIViewRepresentable {
     }
 }
 
+extension MKCoordinateRegion {
+    /// Everything within `radius` metres, with a little to spare.
+    static func around(_ center: CLLocationCoordinate2D, radius: Double) -> MKCoordinateRegion {
+        .init(center: center, latitudinalMeters: radius * 2.24, longitudinalMeters: radius * 2.24)
+    }
+}
+
+/// Opens around a stop, or where you're looking, as far out as the chosen distance.
 struct FullMapView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    let stop: Stop?
     private static let city = MKCoordinateRegion(center: .init(latitude: 37.758, longitude: -122.443), latitudinalMeters: 16_500, longitudinalMeters: 13_500)
-    @State private var target = MapTarget(region: city)
+    @State private var target: MapTarget?
+
+    private var start: MKCoordinateRegion {
+        guard let center = stop?.coordinate ?? model.origin?.coordinate else { return Self.city }
+        return .around(center, radius: model.radius)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("All stops and lines").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("Zoom in, then tap a stop to see departures there.").font(.footnote).foregroundStyle(Color.soft)
+                    Text("Tap a stop to see departures there.").font(.footnote).foregroundStyle(Color.soft)
                 }
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Close")
             }.foregroundStyle(Color.ink).padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6).background(Color.cardHead)
             Rule()
-            StopMap(target: target) { stop in
-                dismiss()
-                model.choose(lat: stop.lat, lon: stop.lon, name: stop.name)
-            }
-            .ignoresSafeArea(edges: .bottom)
-            .overlay(alignment: .bottom) { Button("Whole city") { target.move(to: Self.city) }.buttonStyle(BoxButton()).padding(.bottom, 12) }
+            StopMap(target: target ?? MapTarget(region: start), listed: model.nearbyRows.map(\.stop)) { model.pick($0) }
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) { Button("Whole city") { var t = target ?? MapTarget(region: start); t.move(to: Self.city); target = t }.buttonStyle(BoxButton()).padding(.bottom, 12) }
         }
+        .onAppear { target = MapTarget(region: start) } // where it opens, even if you walk on
     }
 }
