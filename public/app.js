@@ -298,12 +298,15 @@ const MAX_SCALE = 4; // pixels per map unit
  * drawn picture is just stretched; when it settles, that part is drawn again, sharp.
  */
 function mapViewer(box, { layer, always = false, changed = () => {} }) {
-  let img = box.querySelector('img'), home = null, view = null, drawn = null, dots = [], timer = 0, job = 0;
-  const zoomed = () => Boolean(view) && view.w < home.w * 0.999;
+  let img = box.querySelector('img'), home = null, view = null, drawn = null, dots = [], timer = 0, job = 0, over = null;
+  const hoverDot = el('span', { className: 'dot hovered', hidden: true });
+  const full = (v) => v.w >= home.w * 0.999;
+  /** Zoomed in, or moved off its starting place: either way it can be dragged and is left where it is. */
+  const zoomed = () => Boolean(view) && (!full(view) || Math.hypot(view.x - home.x, view.y - home.y) > home.w * 0.001);
 
   function paint() {
     if (drawn) img.style.transform = `translate(${((drawn.x - view.x) / view.w) * 100}%, ${((drawn.y - view.y) / view.h) * 100}%) scale(${drawn.w / view.w})`;
-    for (const { node, p } of dots) {
+    for (const { node, p } of over ? [...dots, { node: hoverDot, p: over }] : dots) {
       node.style.left = `${((p.x - view.x) / view.w) * 100}%`;
       node.style.top = `${((p.y - view.y) / view.h) * 100}%`;
     }
@@ -324,16 +327,21 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     drawn = v;
     paint();
   }
-  function go(next) {
+  function go(next, wait = 160) {
     const half = [next.w / 2, next.h / 2];
     const keep = (at, h, size) => Math.min(size, Math.max(0, at + h)) - h; // the middle stays on the map
-    view = next.w >= home.w * 0.999 ? home : { ...next, x: keep(next.x, half[0], mapFrame.width), y: keep(next.y, half[1], mapFrame.height) };
+    view = { ...next, x: keep(next.x, half[0], mapFrame.width), y: keep(next.y, half[1], mapFrame.height) };
     paint();
     clearTimeout(timer);
-    timer = setTimeout(() => draw().catch(() => {}), 160);
+    timer = setTimeout(() => draw().catch(() => {}), wait);
   }
   const at = (x, y) => { const b = box.getBoundingClientRect(); return [(x - b.left) / b.width, (y - b.top) / b.height]; };
-  const zoom = (factor, x, y) => go(zoomView(view, factor, ...at(x, y), Math.min(home.w, box.clientWidth / MAX_SCALE), home.w));
+  const zoom = (factor, x, y) => {
+    const next = zoomView(view, factor, ...at(x, y), Math.min(home.w, box.clientWidth / MAX_SCALE), home.w);
+    go(full(next) && factor <= 1 ? home : next); // all the way out is back to the start
+  };
+  const middle = (v) => ({ x: v.x + v.w / 2, y: v.y + v.h / 2 });
+
   const pan = (dx, dy) => go({ ...view, x: view.x - (dx / box.clientWidth) * view.w, y: view.y - (dy / box.clientHeight) * view.h });
 
   box.addEventListener('wheel', (e) => {
@@ -397,7 +405,18 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
   return {
     get view() { return view; },
     zoom, pan, zoomed,
-    dots(list) { dots = list; layer.replaceChildren(...list.map((d) => d.node)); if (view) paint(); },
+    /** Moves a point to the middle at the same zoom; with none, the starting middle. */
+    center(p = middle(home)) { if (view) go({ ...view, x: p.x - view.w / 2, y: p.y - view.h / 2 }, 0); },
+    centeredOn(p) { const m = view && middle(view); return Boolean(m) && Math.hypot(m.x - p.x, m.y - p.y) < view.w * 0.01; },
+    dots(list) { dots = list; layer.replaceChildren(...list.map((d) => d.node), hoverDot); if (view) paint(); },
+    /** Colours the stop at a point as hovered, or none. */
+    hover(p) {
+      over = p;
+      hoverDot.hidden = !p || !view;
+      if (hoverDot.hidden) return;
+      hoverDot.style.left = `${((p.x - view.x) / view.w) * 100}%`;
+      hoverDot.style.top = `${((p.y - view.y) / view.h) * 100}%`;
+    },
     /** Sets the starting view. A map someone has zoomed stays put unless `reset`. */
     home(next, alt, reset = true) {
       const same = home && ['x', 'y', 'w', 'h'].every((k) => home[k] === next[k]);
@@ -456,6 +475,8 @@ function placeName() {
   $('area-name').hidden = !stop;
   $('area-name').textContent = stop?.name ?? '';
   $('area-map').classList.toggle('on-stop', Boolean(under));
+  const over = under ?? (pointed && stop);
+  areaView.hover(mapFrame && over && over.code !== chosen ? onMap(mapFrame, over) : null);
   if (!stop || !areaView.view) return;
   const { y, h } = areaView.view;
   $('area-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
@@ -468,7 +489,7 @@ $('area-map').addEventListener('pointermove', (e) => {
 $('area-map').addEventListener('pointerleave', () => { mouse = null; placeName(); });
 
 function markStop() {
-  const stop = mapped.find((s) => s.code === (pointed ?? chosen));
+  const stop = mapped.find((s) => s.code === chosen);
   for (const d of $('area-dots').children) d.classList.toggle('chosen', Boolean(stop) && d.dataset.code === stop.code);
   placeName();
   for (const row of $('stops').querySelectorAll('.stop')) {
@@ -481,8 +502,13 @@ function markStop() {
 $('stops').addEventListener('click', (e) => {
   const code = e.target.closest('.stop')?.dataset.code;
   if (!code) return;
-  chosen = chosen === code && e.target.closest('[data-focus=name]') ? null : code; // tap the name again to clear it
+  // A tap on the name also brings the stop to the middle of the map. Tap again to clear it.
+  const stop = e.target.closest('[data-focus=name]') && mapped.find((s) => s.code === code);
+  const p = stop && !$('area').hidden && store.get('map') !== 'hidden' && areaView.view ? onMap(mapFrame, stop) : null;
+  const clear = Boolean(stop) && chosen === code && (!p || areaView.centeredOn(p));
+  chosen = clear ? null : code;
   pointed = null;
+  if (p) areaView.center(clear ? undefined : p);
   markStop();
 });
 $('stops').addEventListener('pointerover', (e) => {
@@ -556,6 +582,7 @@ function nameOnMap() {
   const stop = mapMouse && mapView?.view ? stopAt(mapMouse.x, mapMouse.y) : null;
   $('map-name').hidden = !stop;
   $('map-name').textContent = stop?.name ?? '';
+  mapView?.hover(stop && stop.code !== chosen ? onMap(mapFrame, stop) : null);
   if (!stop) return;
   const { y, h } = mapView.view;
   $('map-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.55);
@@ -670,9 +697,8 @@ const boardPlace = () => gps ?? origin;
 function renderBoard() {
   const now = Date.now() + clockSkew;
   const cards = all.length ? boardCards(favorites, all, boardPlace(), (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now)) : [];
-  $('board-all').hidden = !favorites.size;
-  const note = !cards.length ? (all.length ? 'Star a line, here or under Lines, to see its next buses in this spot.' : '')
-    : cards.some((c) => c.whole) && !boardPlace() ? 'Share your location to see your lines at the closest stops.'
+  $('board').hidden = !cards.length; // nothing starred, or only whole stops, which are under Favorites
+  const note = cards.some((c) => c.whole) && !boardPlace() ? 'Share your location to see your lines at the closest stops.'
     : favError;
   if ($('board-note').textContent !== note) $('board-note').textContent = note;
   const held = document.activeElement?.closest('#board-cards a')?.dataset.route;
@@ -723,7 +749,9 @@ function render() {
   if ($('status').textContent !== status) $('status').textContent = status;
 
   const shownCodes = new Set(mapped.map((s) => s.code));
-  const general = near.length ? wideAlerts(board?.alerts ?? [], shownCodes) : [];
+  // Only for lines still listed: after the distance narrows, the last answer can name others until the next one is in.
+  const listed = new Set(list.flatMap((s) => s.lines.map((l) => l.route)));
+  const general = wideAlerts(board?.alerts ?? [], shownCodes).filter((a) => !a.routes.length ? near.length : a.routes.some((x) => listed.has(x)));
   const heldAlerts = $('near-alerts').contains(document.activeElement);
   $('near-alerts').replaceChildren(...alertPanel(general, render));
   if (heldAlerts) $('near-alerts').querySelector('button')?.focus({ preventScroll: true });
@@ -778,7 +806,7 @@ function locate() {
 
 /** Search stays in reach while scrolling, so a new place starts its list from the first stop. */
 function toListStart() {
-  const start = $('board').offsetTop + $('board').offsetHeight;
+  const start = $('board').hidden ? $('nearby').offsetTop : $('board').offsetTop + $('board').offsetHeight;
   if (scrollY > start) scrollTo(0, start);
 }
 function choose(s) {

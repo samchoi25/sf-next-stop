@@ -17,7 +17,7 @@ ol, ul { list-style: none; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-.wrap { width: min(100% - 2.5rem, 38rem); margin-inline: auto; }
+.wrap { width: min(100% - 2.5rem, 61.25rem); margin-inline: auto; }
 h2 { font-size: .8rem; font-weight: 750; letter-spacing: .1em; line-height: 1.3; text-transform: uppercase; }
 .note { padding-block: 1rem; color: var(--soft); }
 
@@ -234,7 +234,9 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 .map-name.top { top: .4rem; bottom: auto; }
 .dot { position: absolute; width: .7rem; height: .7rem; border: 1.25px solid var(--ink); border-radius: 50%; background: var(--field); opacity: .75; transform: translate(-50%, -50%); pointer-events: none; }
 /* On top of everything, and see-through so the stops under it still show. */
-.dot.chosen { z-index: 3; width: 1.5rem; height: 1.5rem; border: 2px solid var(--ink); background: #ffd400; }
+.dot.chosen { z-index: 3; width: 1.125rem; height: 1.125rem; border: 2px solid var(--ink); background: #ffd400; }
+/* Under the mouse, but not chosen. */
+.dot.hovered { z-index: 3; width: .9375rem; height: .9375rem; border: 2px solid var(--ink); background: #8fd3ff; opacity: .9; }
 /* See-through colours rather than opacity, which would fade the label too. */
 .dot.you { z-index: 2; width: 1rem; height: 1rem; border: 1.5px solid rgb(255 255 255 / .75); background: rgb(214 0 109 / .75); background-clip: padding-box; box-shadow: 0 0 0 1px rgb(214 0 109 / .75); opacity: 1; }
 .dot.place { width: 1rem; height: 1rem; border: 1.5px solid #fff; background: var(--ink); background-clip: padding-box; box-shadow: 0 0 0 1px var(--ink); }
