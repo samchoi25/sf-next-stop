@@ -33,3 +33,15 @@ site's address.
     fly deploy --ha=false
 
 Browsers only share location over HTTPS (or localhost). Fly provides HTTPS.
+
+## iPhone app
+
+`ios/` is a native SwiftUI version (iOS 17 or later, no packages). It uses the live site's data service, so it needs no keys and no server of its own. Open `ios/SFNextStop.xcodeproj` in Xcode, or run the tests with:
+
+```
+xcodebuild -project ios/SFNextStop.xcodeproj -scheme SFNextStop -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+```
+
+- `Logic.swift` holds the same rules as `public/logic.js`. Change both together.
+- The map is Apple's, with the lines read from the site's `/map.svg` and `mapFrame`.
+- To run it on a phone, pick your team under Signing & Capabilities.
