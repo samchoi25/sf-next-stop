@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteCards, favoriteLineStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteCards, favoriteLineStops, suggestions, runningCards } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -195,6 +195,10 @@ function starButton(key, what) {
     if (!favorites.delete(key)) favorites.add(key);
     store.set('favorites', JSON.stringify([...favorites]));
     renderView();
+    if (view() !== 'favorites') return;
+    refreshFavorites(); // it may list other stops now
+    // A suggestion moves up to the favorites: keep the keyboard on it.
+    if (document.activeElement === document.body) [...$('favorites').querySelectorAll('.star')].find((n) => n.dataset.focus === `star ${key}`)?.focus({ preventScroll: true });
   } });
   b.setAttribute('aria-pressed', String(favorites.has(key)));
   b.setAttribute('aria-label', `Favorite ${what}`);
@@ -895,13 +899,20 @@ let favBoard = null, favError = '', favRequest = 0;
 
 const hasLineFavorites = () => [...favorites].some((k) => k.startsWith('line:'));
 
+/** Whether to suggest some: when there are none, and from then until the page is reloaded. */
+let suggesting = false;
+const suggested = () => {
+  suggesting ||= !favorites.size;
+  return suggesting && origin ? suggestions(all, origin, favorites) : [];
+};
+
 async function refreshFavorites() {
   const mine = ++favRequest;
   try {
     await loaded;
     const known = new Set(all.map((s) => s.code));
-    const codes = new Set([...favorites].map((k) => k.split('|')[0]).filter((c) => known.has(c)));
-    if (origin) favoriteLineStops(favorites, all, origin).forEach((c) => codes.add(c));
+    const wanted = [...favorites, ...suggested()], codes = new Set(wanted.map((k) => k.split('|')[0]).filter((c) => known.has(c)));
+    if (origin) favoriteLineStops(wanted, all, origin).forEach((c) => codes.add(c));
     const data = await fetchBoard([...codes]);
     if (mine !== favRequest) return;
     favBoard = data;
@@ -911,7 +922,7 @@ async function refreshFavorites() {
     if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && view() === 'favorites') refreshFavorites(); }, 5000);
   } catch {
     if (mine !== favRequest) return;
-    favError = favBoard ? "Couldn't refresh. These times may be out of date. Trying again shortly." : "Couldn't load your favorites. Trying again shortly.";
+    favError = favBoard ? "Couldn't refresh. These times may be out of date. Trying again shortly." : "Couldn't load departures. Trying again shortly.";
   }
   renderFavorites();
 }
@@ -920,24 +931,30 @@ function renderFavorites() {
   if (view() !== 'favorites') return;
   const now = Date.now() + clockSkew, byCode = new Map(all.map((s) => [s.code, s]));
   const linesAt = (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now);
-  const list = favoriteStops(favorites, (c) => byCode.get(c), linesAt).filter((s) => s.whole) // the rest are among the cards
+  const stopsOf = (keys) => favoriteStops(keys, (c) => byCode.get(c), linesAt).filter((s) => s.whole) // the rest are among the cards
     .map((s) => ({ ...s, dist: origin ? metres(origin.lat, origin.lon, s.lat, s.lon) : null }));
-  const cards = favoriteCards(favorites, all, origin, linesAt), alerts = favBoard?.alerts ?? [];
-  const status = !favorites.size ? 'No favorites yet. Star a line under Lines to see it at the closest stop to you. Under Nearby, star a stop to save all of it, or a line there to save it at that stop. Favorites are saved in this browser.'
+  const ideas = suggested(), alerts = favBoard?.alerts ?? [];
+  const list = stopsOf(favorites), cards = favoriteCards(favorites, all, origin, linesAt);
+  const moreStops = stopsOf(ideas), moreCards = runningCards(favoriteCards(ideas, all, origin, linesAt));
+  const status = !favorites.size ? `No favorites yet.${favError && ` ${favError}`}`
     : favError || (!favBoard ? 'Loading departures…' : favBoard.livePending ? 'Showing scheduled times while live predictions load…'
       : !favBoard.live ? 'Live predictions are unavailable right now, so these are scheduled times.' : '');
   if ($('fav-status').textContent !== status) $('fav-status').textContent = status;
   $('fav-status').hidden = !status;
   const starred = hasLineFavorites(), anyLines = starred || cards.length > 0;
   $('fav-lines-title').hidden = !anyLines;
-  $('fav-stops-title').hidden = !anyLines || !list.length;
-  $('fav-place').hidden = !starred || Boolean(origin);
-  $('fav-where').textContent = placeError || 'To show the closest stop on your starred lines, share your location.';
+  $('fav-stops-title').hidden = !(anyLines || suggesting) || !list.length;
+  $('sug-lines-title').hidden = !moreCards.length;
+  $('sug-stops-title').hidden = !moreStops.length;
+  $('fav-place').hidden = !(starred || suggesting) || Boolean(origin);
+  $('fav-where').textContent = placeError || (starred ? 'To show the closest stop on your starred lines, share your location.' : 'To see lines and stops near you, share your location.');
   const both = [...cards.flatMap(([, stops]) => stops), ...list], shown = new Set(both.flatMap((s) => [...s.lines, ...s.idle].map((l) => l.route)));
   const wide = wideAlerts(alerts, new Set(both.map((s) => s.code))).filter((a) => a.routes.some((x) => shown.has(x)));
   $('fav-alerts').replaceChildren(...alertPanel(wide, renderFavorites));
   fillStops($('fav-lines'), () => cards.map((c) => lineCard(c, now, alerts)));
   fillStops($('fav-stops'), () => list.map((s) => stopRow(s, now, alerts)));
+  fillStops($('sug-lines'), () => moreCards.map((c) => lineCard(c, now, alerts)));
+  fillStops($('sug-stops'), () => moreStops.map((s) => stopRow(s, now, alerts)));
 }
 
 const VIEWS = {
@@ -957,7 +974,7 @@ function showView() {
   }
   renderView();
   // Only what depends on where you are asks for a location.
-  if (!asked && (view() === 'nearby' || (view() === 'favorites' && hasLineFavorites()))) { asked = true; locate(); }
+  if (!asked && (view() === 'nearby' || (view() === 'favorites' && (!favorites.size || hasLineFavorites())))) { asked = true; locate(); }
   scrollTo(0, 0);
   refresh();
 }

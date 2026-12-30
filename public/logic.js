@@ -190,6 +190,19 @@ export function favoriteStops(favorites, stopOf, linesAt) {
 export const wholeLine = (route) => `line:${route}`;
 const starredLines = (favorites) => [...favorites].filter((k) => k.startsWith('line:')).map((k) => k.slice(5));
 
+/**
+ * What else to star, written as favorites are: the closest lines and stops that aren't
+ * yet. There are spare lines, as some of them won't be running.
+ */
+export function suggestions(stops, origin, favorites, count = 5) {
+  const fresh = (k) => !favs.has(k), favs = new Set(favorites);
+  const close = nearby(stops, origin, 5000, Infinity);
+  const lines = [...new Set(close.flatMap((s) => s.serves.map((k) => wholeLine(k.split('|')[0]))))];
+  return [...lines.filter(fresh).slice(0, count * 2), ...close.map((s) => s.code).filter(fresh).slice(0, count)];
+}
+/** The first few suggested lines with something due. */
+export const runningCards = (cards, count = 5) => cards.filter(([, rows]) => rows.some((s) => s.lines.length)).slice(0, count);
+
 /** The few closest stops where you can board a line in one direction. */
 const boardingStops = (stops, origin, route, dir) => {
   const here = stops.filter((s) => s.serves.includes(`${route}|${dir}`));

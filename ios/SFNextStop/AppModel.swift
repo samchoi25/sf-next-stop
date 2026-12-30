@@ -65,6 +65,7 @@ final class AppModel {
         let metres = Self.radii.contains { $0.metres == saved } ? saved : 400
         radius = metres
         favorites = defaults.stringArray(forKey: "favorites") ?? []
+        suggesting = favorites.isEmpty
         locator.changed = { [weak self] in self?.locationChanged($0) }
     }
 
@@ -222,25 +223,38 @@ final class AppModel {
     func isFavorite(_ key: String) -> Bool { favorites.contains(key) }
     func toggleFavorite(_ key: String) {
         if let i = favorites.firstIndex(of: key) { favorites.remove(at: i) } else { favorites.append(key) }
+        if favorites.isEmpty { suggesting = true }
         save(favorites, "favorites")
         refresh()
     }
     var favoriteCards: [LineCard] { Logic.favoriteCards(favorites, stops, origin, linesAt: linesAt) }
+    var favoriteStopRows: [StopRow] { wholeStops(favorites) }
     /// Whole stops; lines starred at a stop are among the cards.
-    var favoriteStopRows: [StopRow] {
-        Logic.favoriteStops(favorites, stop: { stopByCode[$0] }, linesAt: linesAt).filter(\.whole).map { r in
+    private func wholeStops(_ keys: [String]) -> [StopRow] {
+        Logic.favoriteStops(keys, stop: { stopByCode[$0] }, linesAt: linesAt).filter(\.whole).map { r in
             var r = r
             r.dist = origin.map { Logic.metres($0, r.stop) }
             return r
         }
     }
 
+    /// Whether to suggest some: when there are none, and from then until the page is pulled to refresh.
+    private(set) var suggesting = false
+    private var suggestions: [String] { suggesting ? origin.map { Logic.suggestions(stops, $0, favorites) } ?? [] : [] }
+    var suggestedCards: [LineCard] { Logic.runningCards(Logic.favoriteCards(suggestions, stops, origin, linesAt: linesAt)) }
+    var suggestedStopRows: [StopRow] { wholeStops(suggestions) }
+    func refreshFavorites() async {
+        suggesting = favorites.isEmpty
+        await refreshNow()
+    }
+
     // MARK: Fetching
 
     private var wanted: [String] {
+        let picks = favorites + suggestions
         var codes = near.map(\.stop.code)
-        codes += favorites.compactMap { $0.hasPrefix("line:") ? nil : $0.split(separator: "|").first.map(String.init) }.filter { stopByCode[$0] != nil }
-        if let origin { codes += Logic.favoriteLineStops(favorites, stops, origin).sorted() }
+        codes += picks.compactMap { $0.hasPrefix("line:") ? nil : $0.split(separator: "|").first.map(String.init) }.filter { stopByCode[$0] != nil }
+        if let origin { codes += Logic.favoriteLineStops(picks, stops, origin).sorted() }
         var seen = Set<String>()
         return codes.filter { seen.insert($0).inserted }
     }

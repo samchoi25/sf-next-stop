@@ -184,6 +184,24 @@ enum Logic {
         }
     }
 
+    /// What else to star, written as favorites are: the closest lines and stops that aren't
+    /// yet. There are spare lines, as some of them won't be running.
+    static func suggestions(_ stops: [Stop], _ origin: Origin, _ favorites: [String], count: Int = 5) -> [String] {
+        let close = nearby(stops, origin, radius: 5000, max: .max)
+        var lines: [String] = []
+        for s in close where lines.count < count * 2 {
+            for key in s.stop.serves {
+                let line = wholeLine(String(key.prefix { $0 != "|" }))
+                if !lines.contains(line), !favorites.contains(line) { lines.append(line) }
+            }
+        }
+        return Array(lines.prefix(count * 2)) + close.lazy.map(\.stop.code).filter { !favorites.contains($0) }.prefix(count)
+    }
+    /// The first few suggested lines with something due.
+    static func runningCards(_ cards: [LineCard], count: Int = 5) -> [LineCard] {
+        Array(cards.filter { $0.rows.contains { !$0.lines.isEmpty } }.prefix(count))
+    }
+
     /// The few closest stops where you can board a line in one direction. Some stops
     /// are only on a line's rarer trips, so one isn't enough.
     private static func boardingStops(_ stops: [Stop], _ origin: Origin, _ route: String, _ dir: Int) -> [StopRow] {

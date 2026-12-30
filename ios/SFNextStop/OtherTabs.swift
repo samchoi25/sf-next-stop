@@ -19,29 +19,43 @@ struct FavoritesView: View {
     private var columns: Int { textSize.isAccessibilitySize ? 1 : 2 }
     var body: some View {
         let cards = model.favoriteCards, stops = model.favoriteStopRows, starred = !Logic.starredLines(model.favorites).isEmpty
+        let moreCards = model.suggestedCards, moreStops = model.suggestedStopRows
         let anyLines = starred || !cards.isEmpty
-        Page(refresh: model.refreshNow) {
+        Page(refresh: model.refreshFavorites) {
             if model.favorites.isEmpty {
-                Note(text: "No favorites yet. Star a line under Lines to see it at the closest stop to you. Under Nearby, star a stop to save all of it, or a line there to save it at that stop. Favorites are saved on this phone.")
+                Note(text: "No favorites yet.")
+                Note(text: model.loadError.isEmpty ? model.boardError : model.loadError)
             } else {
                 Note(text: !model.loadError.isEmpty ? model.loadError : !model.boardError.isEmpty ? model.boardError : model.board == nil && model.origin != nil ? "Loading departures…" : model.liveNote ?? "")
                 AlertPanel(alerts: Logic.wideAlerts(model.board?.alerts ?? [], for: cards.flatMap(\.rows) + stops))
             }
-            if anyLines {
-                Text("Lines").sectionTitle().padding(.top, 8)
-                if starred, model.origin == nil {
-                    Note(text: model.locationError.isEmpty ? "To show the closest stop on your starred lines, share your location." : model.locationError)
-                    if model.locationDenied { SettingsButton() } else { Button(model.locating ? "Locating…" : "Use my location") { model.useMyLocation() }.buttonStyle(BoxButton(selected: true)) }
-                }
-                VStack(spacing: 8) {
-                    ForEach(Array(stride(from: 0, to: cards.count, by: columns)), id: \.self) { LineCardRow(cards: cards, start: $0, columns: columns, onName: show) }
-                }
+            if anyLines { Text("Lines").sectionTitle().padding(.top, 8) }
+            if model.origin == nil, starred || model.suggesting {
+                locate(starred ? "To show the closest stop on your starred lines, share your location." : "To see lines and stops near you, share your location.")
             }
+            grid(cards)
             if !stops.isEmpty {
-                if anyLines { Text("Stops").sectionTitle().padding(.top, 12) }
+                if anyLines || model.suggesting { Text("Stops").sectionTitle().padding(.top, 12) }
                 ForEach(stops) { row in StopCard(row: row) { show(row.stop) } }
             }
+            if !moreCards.isEmpty { Text("Suggested lines").sectionTitle().padding(.top, 12) }
+            grid(moreCards)
+            if !moreStops.isEmpty {
+                Text("Suggested stops").sectionTitle().padding(.top, 12)
+                ForEach(moreStops) { row in StopCard(row: row) { show(row.stop) } }
+            }
         }
+    }
+    @ViewBuilder private func grid(_ cards: [LineCard]) -> some View {
+        if !cards.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(Array(stride(from: 0, to: cards.count, by: columns)), id: \.self) { LineCardRow(cards: cards, start: $0, columns: columns, onName: show) }
+            }
+        }
+    }
+    @ViewBuilder private func locate(_ why: String) -> some View {
+        Note(text: model.locationError.isEmpty ? why : model.locationError)
+        if model.locationDenied { SettingsButton() } else { Button(model.locating ? "Locating…" : "Use my location") { model.useMyLocation() }.buttonStyle(BoxButton(selected: true)) }
     }
     private func show(_ stop: Stop) { model.choose(lat: stop.lat, lon: stop.lon, name: stop.name) }
 }

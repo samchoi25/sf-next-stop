@@ -5,7 +5,7 @@ import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } f
 import { buildPlaces, createSearch } from '../server/places.js';
 import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
-import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, favoriteStops, favoriteLines, favoriteCards, favoriteLineStops } from '../public/logic.js';
+import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, lineCards, stopsForLines, favoriteStops, favoriteLines, favoriteCards, favoriteLineStops, suggestions, runningCards } from '../public/logic.js';
 
 const at = (iso) => Date.parse(iso);
 const tt = {
@@ -295,6 +295,15 @@ test('starred lines: inbound and outbound, each at its closest stop with somethi
   assert.deepEqual(favoriteStops(['line:14'], () => undefined, () => []), [], 'not mistaken for a stop');
 });
 
+test('suggestions: the closest lines and stops, each once', () => {
+  const me = { lat: 37.76, lon: -122.42 }, at = (code, n, ...serves) => ({ code, lat: me.lat + n * 1e-3, lon: me.lon, serves });
+  const stops = [at('c', 3, '22|0', '9|1'), at('a', 1, '14|1', '14|0'), at('b', 2, '14|1', '49|1'), at('away', 90, 'N|0')];
+  assert.deepEqual(suggestions(stops, me, [], 2), ['line:14', 'line:49', 'line:22', 'line:9', 'a', 'b']);
+  assert.deepEqual(suggestions(stops, me, ['line:14', 'a', 'b|14|1'], 2), ['line:49', 'line:22', 'line:9', 'b', 'c'], 'the next closest replace starred ones');
+  assert.deepEqual(suggestions(stops, { lat: 40.7, lon: -74 }, []), [], 'none from out of town');
+  const card = (route, ...lines) => [route, [{ lines }]];
+  assert.deepEqual(runningCards([card('1'), card('2', {}), card('3', {}), card('4', {})], 2).map((c) => c[0]), ['2', '3']);
+});
 test('favorite lines as cards: whole lines join lines starred at one stop', () => {
   const me = { lat: 37.76, lon: -122.42 }, at = (code, n, ...serves) => ({ code, lat: me.lat + n * 1e-3, lon: me.lon, serves });
   const stops = [at('near', 1, '14|1', '9|0'), at('far', 9, '14|1')], due = { near: [{ route: '14', dir: 1 }], far: [{ route: '14', dir: 1 }] };

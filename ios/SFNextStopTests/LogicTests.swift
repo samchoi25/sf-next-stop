@@ -84,6 +84,13 @@ struct LogicTests {
         #expect(rows[1].idle.first?.dir == 0)
         #expect(Logic.favoriteLines(["line:14"], stops, here) { _ in nil }.isEmpty)
     }
+    @Test func suggestsTheClosestLinesAndStops() {
+        let stops = [stop("c", north: 300, serves: ["22|0", "9|1"]), stop("a", north: 100, serves: ["14|1", "14|0"]), stop("b", north: 200, serves: ["14|1", "49|1"]), stop("away", north: 9000, serves: ["N|0"])]
+        #expect(Logic.suggestions(stops, here, [], count: 2) == ["line:14", "line:49", "line:22", "line:9", "a", "b"])
+        #expect(Logic.suggestions(stops, here, ["line:14", "a", "b|14|1"], count: 2) == ["line:49", "line:22", "line:9", "b", "c"])
+        let cards = [LineCard(route: "1", rows: [StopRow(stop: stops[0])])] + ["2", "3", "4"].map { LineCard(route: $0, rows: [row(stops[0], line($0, 1, 4))]) }
+        #expect(Logic.runningCards(cards, count: 2).map(\.route) == ["2", "3"])
+    }
     @Test func favoriteCardsJoinWholeLinesAndLinesAtAStop() {
         let stops = [stop("near", north: 50, serves: ["14|1", "9|0"]), stop("far", north: 900, serves: ["14|1"])]
         let due = ["near": [line("14", 1, 4)], "far": [line("14", 1, 9)]]
