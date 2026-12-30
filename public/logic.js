@@ -216,8 +216,9 @@ export function favoriteLines(favorites, stops, origin, linesAt) {
 }
 
 /**
- * The arrival board: the first few starred buses, one card each, in the order they
- * were starred. A whole line has both directions at your closest stops, and takes in
+ * The arrival board: the few starred buses that stop closest to `origin`, nearest
+ * first, one card each. Without an origin, they're in the order they were starred. A
+ * whole line has both directions at your closest stops, and takes in
  * any stops where it's starred alone. `rows` is null while it's still loading, or
  * when there's no location to find the closest stops from.
  */
@@ -230,7 +231,11 @@ export function boardCards(favorites, stops, origin, linesAt, max = 4) {
     if (!cards.has(route)) cards.set(route, []);
     if (!whole.has(route)) cards.get(route).push({ stop, dir: Number(dir) });
   }
-  return [...cards].slice(0, max).map(([route, spots]) => {
+  const gap = ([route, spots]) => Math.min(...(whole.has(route)
+    ? [1, 0].flatMap((dir) => boardingStops(stops, origin, route, dir).map((s) => s.dist))
+    : spots.map((x) => metres(origin.lat, origin.lon, x.stop.lat, x.stop.lon))));
+  const picked = origin ? [...cards].map((c) => ({ c, gap: gap(c) })).sort((a, b) => (a.gap === b.gap ? 0 : a.gap - b.gap)).map((x) => x.c) : [...cards];
+  return picked.slice(0, max).map(([route, spots]) => {
     if (whole.has(route)) {
       const rows = origin ? favoriteLines([wholeLine(route)], stops, origin, linesAt) : [];
       return { route, whole: true, rows: rows.length ? rows.map((s) => ({ stop: s, dir: (s.lines[0] ?? s.idle[0]).dir, line: s.lines[0] ?? null })) : null };

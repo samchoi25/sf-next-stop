@@ -77,7 +77,7 @@ export function drawMap(tt, shapes, streets) {
 
   const width = (r) => [2, 2.6, 4][rank(r)];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}">
-<style>.bg{fill:#f3f5f4}.r{stroke:#d5dcda}.s{stroke:#172124}.i{stroke:#fff}path{fill:none;stroke-linecap:round;stroke-linejoin:round}@media(prefers-color-scheme:dark){.bg{fill:#12191b}.r{stroke:#2a373a}.s{stroke:#e9efed}.i{stroke:#12191b}}</style>
+<style>.bg{fill:#f6f5f1}.r{stroke:#dcd9cf}.s{stroke:#15181c}.i{stroke:#fff}path{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
 <rect class="bg" width="100%" height="100%"/>
 <path class="r" stroke-width=".9" d="${roads.map(path).join('')}"/>
 ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${width(l.route)}" d="${path(l.pts)}"/>`).join('\n')}
@@ -85,12 +85,6 @@ ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${
 <path class="i" stroke-width="1.7" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/></g>
 </svg>`;
 }
-
-/**
- * The map in one theme. An image left to choose for itself can differ from the page,
- * and from the image it replaces as someone zooms, so the page asks for the one it wants.
- */
-export const themed = (svg, dark) => svg.replace(/@media\(prefers-color-scheme:dark\)\{((?:[^{}]*\{[^{}]*\})*)\}/, dark ? '$1' : '');
 
 export async function buildMap(zip, tt) {
   const [streets, shapes] = await Promise.all([downloadStreets(), routeShapes(zip)]);

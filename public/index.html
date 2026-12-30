@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SF Next Stop: transit departures near you</title>
 <meta name="description" content="The nearest San Francisco bus, streetcar and cable car stops, and what's coming next.">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b2528" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/app.webmanifest">
 <link rel="stylesheet" href="/style.css">
@@ -22,7 +21,6 @@
         <h1>SF Next Stop</h1>
       </div>
     </div>
-    <p id="clock"></p>
     <button id="map-show" type="button" hidden>Map</button>
   </div>
   <nav aria-label="Browse">
@@ -40,7 +38,7 @@
   <p id="board-note"></p>
   <ul id="board-cards"></ul>
 </section>
-<div class="start">
+<div class="controls" id="controls">
   <div class="find">
     <form id="search" role="search">
       <label class="sr" for="q">Search for an address, intersection or stop</label>
@@ -49,9 +47,7 @@
     </form>
     <button id="locate" type="button">Use my location</button>
   </div>
-</div>
-
-<div class="controls" id="controls" hidden>
+  <div id="browse" hidden>
   <fieldset class="sort">
     <legend class="sr">Sort stops by</legend>
     <label><input type="radio" name="sort" value="distance" checked><span>Distance</span></label>
@@ -74,6 +70,7 @@
       <div id="area-dots"></div>
       <p id="area-name" class="map-name" hidden></p>
     </div>
+  </div>
   </div>
 </div>
 
@@ -98,7 +95,10 @@
 <section id="alerts" class="wrap" aria-label="Service alerts" hidden></section>
 
 <footer class="wrap">
-  <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
+  <details>
+    <summary>Privacy</summary>
+    <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
+  </details>
   <details>
     <summary>About the data</summary>
     <p>Unofficial app, not affiliated with SFMTA. Schedules from SFMTA, live predictions from 511.org, addresses from DataSF.</p>

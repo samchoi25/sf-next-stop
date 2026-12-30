@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { serviceDay, activeServices, arrivalsFor, stopsAhead, allLines, lineStops, linesByStop } from '../server/arrivals.js';
 import { parseStopMonitoring, createLive, parseAlerts, alertsFor, wideAlerts } from '../server/live.js';
 import { buildPlaces, createSearch } from '../server/places.js';
-import { projection, simplify, drawMap, themed } from '../server/map.js';
+import { projection, simplify, drawMap } from '../server/map.js';
 import { splitCsv } from '../server/gtfs.js';
 import { metres, sortStops, searchStops, upcoming, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, boardCards, closestStops, closestByLine, stopsForLines, favoriteStops, favoriteLines, favoriteLineStops } from '../public/logic.js';
 
@@ -178,9 +178,7 @@ test('map: the pin frame agrees with where stops are drawn', () => {
   const svg = drawMap({ stops, routes: { 9: route } }, [{ route: '9', points: [[-122.5, 37.7], [-122.38, 37.8]] }], []);
   assert.ok(svg.includes(`stroke="#${route.color}"`) && !svg.includes('NaN'), 'the line is drawn');
   assert.ok(!svg.includes('<text') && !svg.includes(route.name), 'without its name');
-  const light = themed(svg, false), dark = themed(svg, true);
-  assert.ok(!/@media/.test(light + dark), 'neither copy picks its own colours');
-  assert.ok(!light.includes('#12191b') && dark.lastIndexOf('.bg{fill:#12191b}') > dark.lastIndexOf('.bg{fill:#f3f5f4}'));
+  assert.ok(!svg.includes('prefers-color-scheme'), 'it never picks its own colours');
 });
 test('simplify keeps corners and drops points on a straight line', () => {
   assert.deepEqual(simplify([[0, 0], [5, 0.1], [10, 0], [10, 10]], 0.5), [[0, 0], [10, 0], [10, 10]]);
@@ -302,14 +300,15 @@ test('map taps: big dots win when touched, small ones when they are nearer', () 
   assert.equal(tap(40, 30), undefined);
 });
 
-test('arrival board: the first four starred buses, one card a line', () => {
+test('arrival board: the four closest starred buses, one card a line', () => {
   const at = (code, lat, ...serves) => ({ code, name: code, lat, lon: -122.42, serves });
   const stops = [at('in', 37.76, '14|1'), at('out', 37.761, '14|0'), at('x', 37.77, '9|1', '22|0', '5|1', '33|1')], me = { lat: 37.76, lon: -122.42 };
   const line = (route, dir) => ({ route, dir, times: [{ t: 1 }] });
   const due = { in: [line('14', 1)], out: [], x: [line('9', 1), line('22', 0), line('5', 1)] }, linesAt = (c) => due[c];
-  const cards = boardCards(['x', 'x|9|1', 'in|14|1', 'line:14', 'x|22|0', 'x|33|1', 'x|5|1'], stops, me, linesAt);
-  assert.deepEqual(cards.map((c) => c.route), ['9', '14', '22', '33'], 'whole stops are left out, and a fifth bus');
-  assert.deepEqual(cards[1].rows.map((r) => [r.stop.code, r.dir, Boolean(r.line)]), [['in', 1, true], ['out', 0, false]]);
+  const favs = ['x', 'x|9|1', 'x|22|0', 'x|33|1', 'x|5|1', 'in|14|1', 'line:14'], cards = boardCards(favs, stops, me, linesAt);
+  assert.deepEqual(cards.map((c) => c.route), ['14', '9', '22', '33'], 'closest first; whole stops are left out, and a fifth bus');
+  assert.deepEqual(boardCards(favs, stops, null, linesAt).map((c) => c.route), ['9', '22', '33', '5'], 'no location: as starred');
+  assert.deepEqual(cards[0].rows.map((r) => [r.stop.code, r.dir, Boolean(r.line)]), [['in', 1, true], ['out', 0, false]]);
   assert.equal(cards[3].rows[0].line, null, 'nothing due');
   assert.equal(boardCards(['line:14'], stops, null, linesAt)[0].rows, null, 'no location yet');
   assert.equal(boardCards(['x|9|1'], stops, me, () => undefined)[0].rows, null, 'still loading');

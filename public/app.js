@@ -140,12 +140,14 @@ function aheadList(row, now) {
   return list;
 }
 
+/** Buses are outlined, rapid and express ones solid; rail and cable cars keep their own colours. */
 function routeBadge(r) {
-  const badge = el('span', { className: `badge${r.name.length > 3 ? ' long' : ''}`, textContent: r.name });
-  badge.style.background = `#${r.color}`;
-  badge.style.color = `#${r.text}`;
+  const bus = (r.type ?? 3) === 3;
+  const badge = el('span', { className: `badge${bus ? ' bus' : ''}${bus && /[RX]$/.test(r.name) ? ' rapid' : ''}${r.name.length > 3 ? ' long' : ''}`, textContent: r.name });
+  if (!bus) { badge.style.background = `#${r.color}`; badge.style.color = `#${r.text}`; }
   return badge;
 }
+const statusPill = (live) => el('span', { className: `pill${live ? ' is-live' : ''}`, textContent: live ? 'Live' : 'Scheduled' });
 
 const ALERTS_SHOWN = 3;
 let allAlerts = false;
@@ -207,12 +209,12 @@ const starFor = (line, stop) => (stop.byLine ? lineStar(line.route)
 const titled = (className, title, star) => el('div', { className }, title, star);
 
 /** A starred line with nothing coming soon. */
-const idleRow = (line, stop, below = []) => el('li', {}, el('div', { className: 'line-row idle' }, routeBadge(routeOf(line.route)),
+const idleRow = (line, stop, below = []) => el('li', {}, el('div', { className: 'line-row idle' }, el('div', { className: 'route-cell' }, routeBadge(routeOf(line.route))),
   el('div', { className: 'dest' },
     titled('dest-name', el('span', { textContent: lineName(routeOf(line.route).long) }), starFor(line, stop)),
     el('small', { textContent: `${directionOf(line)}, nothing due in the next 90 minutes` }))), ...below);
 
-function lineRow(line, now, at, below = []) {
+function lineRow(line, now, at, below = [], leads = false) {
   const stop = at.code;
   const r = routeOf(line.route);
   const mins = (t) => Math.max(0, Math.floor((t - now) / 60_000));
@@ -220,7 +222,7 @@ function lineRow(line, now, at, below = []) {
   const m = mins(first.t);
   const badge = routeBadge(r);
 
-  const next = el('span', { className: `next${first.live ? ' is-live' : ''}` });
+  const next = el('span', { className: 'next' });
   if (m === 0) next.append('Now');
   else next.append(String(m), el('i', { textContent: ' min' }));
   const times = el('div', { className: 'times' }, next);
@@ -239,14 +241,14 @@ function lineRow(line, now, at, below = []) {
   button.setAttribute('aria-label', `Stops ahead on the ${r.name} to ${dest}`);
   button.setAttribute('aria-expanded', String(Boolean(row)));
   button.dataset.focus = key;
-  const head = el('div', { className: 'line-row' }, button, badge,
-    el('div', { className: 'dest' },
-      titled('dest-name', el('span', { textContent: dest }), starFor(line, at)),
-      el('small', {}, `${direction}, `, el('span', { className: first.live ? 'is-live' : '', textContent: first.live ? 'live' : 'scheduled' }))),
-    times, el('span', { className: 'chevron' }));
-  if (!row) return el('li', {}, head, ...below);
+  const head = el('div', { className: 'line-row' }, button,
+    el('div', { className: 'route-cell' }, badge, ...(leads ? [el('span', { className: 'next-tag', textContent: 'Next' })] : [])),
+    el('div', { className: 'dest' }, titled('dest-name', el('span', { textContent: dest.replaceAll('/', '/\u200b') }), starFor(line, at)), el('small', { textContent: direction })),
+    times, statusPill(first.live), el('span', { className: 'chevron' }));
+  const className = leads ? 'is-next' : '';
+  if (!row) return el('li', { className }, head, ...below);
   if (row.stale || row.vehicle !== vehicleId(first)) loadAhead(key, stop, line);
-  return el('li', {}, head, ...below, aheadList(row, now));
+  return el('li', { className }, head, ...below, aheadList(row, now));
 }
 
 function stopRow(s, now, alerts) {
@@ -274,13 +276,13 @@ function stopRow(s, now, alerts) {
     ];
     return el('li', { className: `stop by-line${s.again ? ' again' : ''}` }, el('ul', {}, s.lines.length ? lineRow(line, now, s, below) : idleRow(line, s, below)));
   }
-  const row = el('li', { className: 'stop' },
+  const row = el('li', { className: 'stop' }, el('div', { className: 'panel-head' },
     titled('stop-head', el('h2', {}, title), starButton(s.code, `all of ${s.name}, stop ${s.code}`)),
-    el('p', { className: 'meta' }, ...(placed ? [`${distanceText(s.dist)}, `, map, `, stop ${s.code}`] : [`Stop ${s.code}`])));
+    el('p', { className: 'meta' }, ...(placed ? [`${distanceText(s.dist)}, `, map, `, stop ${s.code}`] : [`Stop ${s.code}`]))));
   const mine = s.whole === false ? new Set([...s.lines, ...s.idle].map((l) => l.route)) : null; // only some of its lines are listed
   const notices = stopAlerts(alerts, s.code).filter((a) => !mine || !a.routes.length || a.routes.some((x) => mine.has(x)));
   if (notices.length) row.append(el('ul', { className: 'alerts at-stop' }, ...notices.map((a) => alertItem(a))));
-  if (s.lines.length || s.idle?.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l) => lineRow(l, now, s)), ...(s.idle ?? []).map((l) => idleRow(l, s))));
+  if (s.lines.length || s.idle?.length) row.append(el('ul', { className: 'lines' }, ...s.lines.map((l, i) => lineRow(l, now, s, [], i === 0 && s.lines.length > 1)), ...(s.idle ?? []).map((l) => idleRow(l, s))));
   else if (s.known) row.append(el('p', { className: 'none', textContent: 'Nothing due in the next 90 minutes.' }));
   return row;
 }
@@ -289,7 +291,6 @@ function stopRow(s, now, alerts) {
 // the list marked. `chosen` was tapped and stays; `pointed` follows the mouse.
 let chosen = null, pointed = null;
 
-const darkMode = matchMedia('(prefers-color-scheme: dark)');
 const MAX_SCALE = 4; // pixels per map unit
 /**
  * Makes a box showing the map image zoomable: pinch, wheel, and drag once zoomed.
@@ -315,7 +316,7 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     next.alt = img.alt;
     next.draggable = false;
     // An SVG view draws only this part, so phones never hold the whole city zoomed in.
-    next.src = `/map${darkMode.matches ? '-dark' : ''}.svg#svgView(viewBox(${n(v.x)},${n(v.y)},${n(v.w)},${n(v.h)}))`;
+    next.src = `/map.svg#svgView(viewBox(${n(v.x)},${n(v.y)},${n(v.w)},${n(v.h)}))`;
     await next.decode();
     if (mine !== job) return;
     img.replaceWith(next);
@@ -392,8 +393,6 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     if (e.detail && moved > 8) { e.stopImmediatePropagation(); e.preventDefault(); }
     moved = 0;
   }, true);
-
-  darkMode.addEventListener('change', () => { if (view) draw().catch(() => {}); });
 
   return {
     get view() { return view; },
@@ -665,13 +664,15 @@ function fillStops(box, list, now, alerts = []) {
   [...(row?.querySelectorAll('[data-focus]') ?? [])].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
 }
 
-/** The first four starred buses, each a way into Favorites. */
+/** The board is about where you really are, if that's known, rather than a place you looked up. */
+const boardPlace = () => gps ?? origin;
+/** The four closest starred buses, each a way into Favorites. */
 function renderBoard() {
   const now = Date.now() + clockSkew;
-  const cards = all.length ? boardCards(favorites, all, origin, (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now)) : [];
+  const cards = all.length ? boardCards(favorites, all, boardPlace(), (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now)) : [];
   $('board-all').hidden = !favorites.size;
   const note = !cards.length ? (all.length ? 'Star a line, here or under Lines, to see its next buses in this spot.' : '')
-    : cards.some((c) => c.whole) && !origin ? 'Share your location to see your lines at the closest stops.'
+    : cards.some((c) => c.whole) && !boardPlace() ? 'Share your location to see your lines at the closest stops.'
     : favError;
   if ($('board-note').textContent !== note) $('board-note').textContent = note;
   const held = document.activeElement?.closest('#board-cards a')?.dataset.route;
@@ -679,29 +680,23 @@ function renderBoard() {
     const r = routeOf(route);
     const a = el('a', { href: '#favorites' }, el('div', { className: 'card-head' }, routeBadge(r), el('span', { textContent: lineName(r.long) })));
     a.dataset.route = route;
-    if (!rows) a.append(el('p', { className: 'card-row' }, el('small', { textContent: whole && !origin ? 'Needs your location' : favError ? 'No times yet' : 'Loading…' })));
+    if (!rows) a.append(el('p', { className: 'card-row' }, el('small', { textContent: whole && !boardPlace() ? 'Needs your location' : favError ? 'No times yet' : 'Loading…' })));
     for (const { stop, dir, line } of rows ?? []) {
       const first = line?.times[0], m = first && Math.max(0, Math.floor((first.t - now) / 60_000));
-      const next = el('span', { className: `next${first ? first.live ? ' is-live' : '' : ' none'}` }, !first ? 'None soon' : m === 0 ? 'Now' : String(m));
+      const next = el('span', { className: `next${first ? '' : ' none'}` }, !first ? 'None soon' : m === 0 ? 'Now' : String(m));
       if (m) next.append(el('i', { textContent: ' min' }));
-      a.append(el('p', { className: 'card-row' }, el('small', { textContent: `${directionOf({ dir })}${first ? first.live ? ', live' : ', scheduled' : ''}` }), next, el('small', { textContent: stop.name })));
+      a.append(el('div', { className: 'card-row' },
+        el('div', { className: 'card-top' }, el('span', { className: 'label', textContent: directionOf({ dir }) }), ...(first ? [statusPill(first.live)] : [])),
+        next, el('small', { textContent: stop.name })));
     }
     return el('li', {}, a);
   }));
   if (held) $('board-cards').querySelector(`[data-route="${held}"]`)?.focus({ preventScroll: true });
 }
 
-/** The time in the header, saying "Live" only while the page's times are. */
-function showClock() {
-  const shown = view() === 'favorites' ? !favError && favBoard?.live : view() === 'nearby' && !error && board?.live;
-  const live = Boolean(shown), time = new Date(Date.now() + clockSkew).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
-  $('clock').classList.toggle('is-live', live);
-  $('clock').textContent = `${live ? 'Live · ' : ''}${time}`;
-}
-
 function render() {
   renderBoard();
-  $('controls').hidden = !origin;
+  $('browse').hidden = !origin;
   $('q').placeholder = origin?.label ?? 'Address or intersection'; // the place being shown, if not where you are
   const now = Date.now() + clockSkew;
   const by = sortedBy();
@@ -740,7 +735,9 @@ function render() {
 let gps = null; // where you last were, even while looking somewhere else
 function located({ coords }) {
   placeError = '';
+  const last = gps;
   gps = { lat: coords.latitude, lon: coords.longitude };
+  if (view() === 'nearby' && (!last || metres(last.lat, last.lon, gps.lat, gps.lon) > 25)) refreshFavorites();
   if ($('map').open) markMap();
 }
 /** Refreshes `gps` without ever prompting: only if location is already allowed. */
@@ -779,6 +776,11 @@ function locate() {
   }, { enableHighAccuracy: true, timeout: 15_000, maximumAge: 15_000 });
 }
 
+/** Search stays in reach while scrolling, so a new place starts its list from the first stop. */
+function toListStart() {
+  const start = $('board').offsetTop + $('board').offsetHeight;
+  if (scrollY > start) scrollTo(0, start);
+}
 function choose(s) {
   if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   typing++;
@@ -800,7 +802,7 @@ function showOptions(found, done) {
   active = -1;
   const open = Boolean($('q').value.trim()) && (found.length > 0 || done);
   $('matches').replaceChildren(...found.map((m, i) => {
-    const li = el('li', { id: `match-${i}`, onclick: () => choose(m) }, el('span', { textContent: m.name }), el('small', { textContent: m.kind }));
+    const li = el('li', { id: `match-${i}`, onclick: () => { choose(m); toListStart(); } }, el('span', { textContent: m.name }), el('small', { textContent: m.kind }));
     li.setAttribute('role', 'option');
     li.setAttribute('aria-selected', 'false');
     return li;
@@ -848,13 +850,13 @@ function suggest() {
 }
 
 $('fav-locate').addEventListener('click', () => { asked = true; locate(); });
-$('locate').addEventListener('click', () => { areaKey = ''; locate(); }); // brings the map back to you
+$('locate').addEventListener('click', () => { areaKey = ''; locate(); toListStart(); }); // brings the map back to you
 $('q').addEventListener('input', suggest);
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (active < 0) await pending; // Enter pressed before the addresses arrived
   const pick = options[Math.max(active, 0)];
-  if (pick && $('q').value.trim()) choose(pick);
+  if (pick && $('q').value.trim()) { choose(pick); toListStart(); }
 });
 $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') return setOpen(false);
@@ -988,7 +990,8 @@ async function refreshFavorites() {
     await loaded;
     const known = new Set(all.map((s) => s.code));
     const codes = new Set([...favorites].map((k) => k.split('|')[0]).filter((c) => known.has(c)));
-    if (origin) favoriteLineStops(favorites, all, origin).forEach((c) => codes.add(c));
+    const place = view() === 'nearby' ? boardPlace() : origin;
+    if (place) favoriteLineStops(favorites, all, place).forEach((c) => codes.add(c));
     const data = await fetchBoard([...codes]);
     if (mine !== favRequest) return;
     favBoard = data;
@@ -1033,7 +1036,7 @@ const VIEWS = {
   lines: [renderLines, refreshLines], alerts: [renderAlerts, refreshAlerts],
 };
 const view = () => ({ '': 'nearby', '#favorites': 'favorites', '#alerts': 'alerts' })[location.hash] ?? 'lines';
-const renderView = () => { VIEWS[view()][0](); showClock(); };
+const renderView = () => VIEWS[view()][0]();
 const refreshTab = () => VIEWS[view()][1]();
 
 let asked = false;
@@ -1066,7 +1069,6 @@ $('tab-nearby').addEventListener('click', (e) => { e.preventDefault(); if (locat
 
 setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
 setInterval(() => { if (document.hidden || Date.now() - lastScroll < 1500) return; if (location.hash || board) renderView(); /* don't cut off a swipe */ }, 10_000);
-setInterval(showClock, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 showView();

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { load, save, download, FORMAT } from './gtfs.js';
 import { arrivalsFor, stopsAhead, allLines, lineStops, linesByStop } from './arrivals.js';
-import { buildMap, themed } from './map.js';
+import { buildMap } from './map.js';
 import { createSearch, downloadPlaces } from './places.js';
 import { createLive, createAlerts, alertsFor, wideAlerts } from './live.js';
 
@@ -34,9 +34,9 @@ for (const f of fs.readdirSync(PUBLIC)) {
 }
 files.set('/', files.get('/index.html'));
 
-let tt, stopsAsset, mapAsset = null, darkMapAsset = null, mapFrame = null;
+let tt, stopsAsset, mapAsset = null, mapFrame = null;
 function useMap(map) {
-  [mapAsset, darkMapAsset] = [false, true].map((dark) => asset(Buffer.from(themed(map.svg, dark)), TYPES['.svg'], 'no-cache'));
+  mapAsset = asset(Buffer.from(map.svg), TYPES['.svg'], 'no-cache');
   mapFrame = map.frame;
 }
 /** The map is a bonus: if it can't be drawn, the timetable still updates. */
@@ -151,7 +151,6 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname === '/map.svg' && mapAsset) return send(req, res, 200, mapAsset);
-    if (url.pathname === '/map-dark.svg' && darkMapAsset) return send(req, res, 200, darkMapAsset);
     if (url.pathname === '/api/lines') return json(req, res, 200, { lines: allLines(tt, (await live.get())?.byStop) });
     if (url.pathname === '/api/alerts') {
       const notices = await alerts.get();
