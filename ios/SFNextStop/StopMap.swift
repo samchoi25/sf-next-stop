@@ -16,13 +16,11 @@ struct MapTarget: Equatable {
 struct StopMap: View {
     @Environment(AppModel.self) private var model
     let target: MapTarget
-    /// The stops in the list, drawn larger.
-    var listed: [Stop] = []
     var onTap: (Stop) -> Void
 
     var body: some View {
         let chosen = model.chosen.flatMap { model.stopByCode[$0] }
-        MapCanvas(target: target, stops: model.stops, listed: listed, lines: model.routeLines, chosen: chosen, place: model.origin.flatMap { $0.label == nil ? nil : $0 }, you: model.gps, onTap: onTap)
+        MapCanvas(target: target, stops: model.stops, lines: model.routeLines, chosen: chosen, place: model.origin.flatMap { $0.label == nil ? nil : $0 }, you: model.gps, onTap: onTap)
             .accessibilityLabel("Map of stops")
             .overlay(alignment: .topLeading) {
                 if let chosen {
@@ -35,7 +33,7 @@ struct StopMap: View {
 /// MapKit's own view, for control over which dots sit on top.
 private struct MapCanvas: UIViewRepresentable {
     let target: MapTarget
-    let stops: [Stop], listed: [Stop], lines: [RouteLine]
+    let stops: [Stop], lines: [RouteLine]
     let chosen: Stop?, place: Origin?, you: Origin?
     let onTap: (Stop) -> Void
 
@@ -76,17 +74,17 @@ private struct MapCanvas: UIViewRepresentable {
     }
 
     enum Kind: Int {
-        case small, listed, place, you, chosen
-        var look: (size: CGFloat, edge: CGFloat, fill: UIColor, line: UIColor) {
-            let ink = UIColor(Color.ink)
-            return switch self {
-            case .small: (7, 1, .white, ink)
-            case .listed: (12, 1.25, .white, ink)
-            case .place: (16, 2, ink, .white)
-            case .you: (16, 2, UIColor(Color.you), .white)
-            case .chosen: (18, 2, UIColor(Color.picked), ink)
+        case stop, place, you, chosen
+        var look: (size: CGFloat, fill: UIColor) {
+            switch self {
+            case .stop: (7, .white)
+            case .place: (16, UIColor(Color.ink))
+            case .you: (16, UIColor(Color.you))
+            case .chosen: (16, UIColor(Color.picked))
             }
         }
+        /// Every circle has the same border.
+        static let edge: CGFloat = 0.625
     }
 
     final class Dot: NSObject, MKAnnotation {
@@ -113,10 +111,10 @@ private struct MapCanvas: UIViewRepresentable {
 
         /// Stops only show once zoomed in, so that they can be told apart.
         private func canPick(_ map: MKMapView) -> Bool { map.region.span.latitudeDelta / max(1, map.bounds.height) < 0.000_11 }
-        private func small(_ map: MKMapView) -> [Stop] {
+        private func inView(_ map: MKMapView) -> [Stop] {
             guard canPick(map) else { return [] }
-            let r = map.region, h = r.span.latitudeDelta * 0.6, w = r.span.longitudeDelta * 0.6, codes = Set(canvas.listed.map(\.code))
-            return canvas.stops.filter { abs($0.lat - r.center.latitude) < h && abs($0.lon - r.center.longitude) < w && !codes.contains($0.code) }
+            let r = map.region, h = r.span.latitudeDelta * 0.6, w = r.span.longitudeDelta * 0.6
+            return canvas.stops.filter { abs($0.lat - r.center.latitude) < h && abs($0.lon - r.center.longitude) < w }
         }
 
         func draw(_ map: MKMapView) {
@@ -132,8 +130,7 @@ private struct MapCanvas: UIViewRepresentable {
             }
             var next: [String: Dot] = [:]
             func add(_ kind: Kind, _ at: CLLocationCoordinate2D, _ name: String) { let d = Dot(kind, at, name); next[d.key] = d }
-            for s in small(map) { add(.small, s.coordinate, s.name) }
-            if canPick(map) { for s in canvas.listed { add(.listed, s.coordinate, s.name) } }
+            for s in inView(map) { add(.stop, s.coordinate, s.name) }
             if let p = canvas.place { add(.place, p.coordinate, p.label ?? "") }
             if let y = canvas.you { add(.you, y.coordinate, "You") }
             if let c = canvas.chosen { add(.chosen, c.coordinate, c.name) }
@@ -148,7 +145,7 @@ private struct MapCanvas: UIViewRepresentable {
             guard canPick(map) else {
                 return map.setRegion(.init(center: map.convert(point, toCoordinateFrom: map), latitudinalMeters: 2000, longitudinalMeters: 2000), animated: true)
             }
-            let hit = Logic.tappedStop(small(map), listed: canvas.listed) { s in
+            let hit = Logic.tappedStop(inView(map)) { s in
                 let p = map.convert(s.coordinate, toPointTo: map)
                 return hypot(p.x - point.x, p.y - point.y)
             }
@@ -177,12 +174,12 @@ private struct MapCanvas: UIViewRepresentable {
         }
         private func image(_ kind: Kind) -> UIImage {
             if let done = images[kind] { return done }
-            let (size, edge, fill, line) = kind.look
+            let (size, fill) = kind.look, edge = Kind.edge
             let made = UIGraphicsImageRenderer(size: .init(width: size, height: size)).image { _ in
                 let circle = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: size, height: size).insetBy(dx: edge / 2, dy: edge / 2))
                 circle.lineWidth = edge
-                fill.withAlphaComponent(kind == .small ? 1 : 0.85).setFill()
-                line.setStroke()
+                fill.setFill()
+                UIColor(Color.ink).setStroke()
                 circle.fill()
                 circle.stroke()
             }
@@ -193,9 +190,9 @@ private struct MapCanvas: UIViewRepresentable {
 }
 
 extension MKCoordinateRegion {
-    /// Everything within `radius` metres, with a little to spare.
+    /// The middle of the area within `radius` metres, so stops aren't crowded. Matches the website.
     static func around(_ center: CLLocationCoordinate2D, radius: Double) -> MKCoordinateRegion {
-        .init(center: center, latitudinalMeters: radius * 2.24, longitudinalMeters: radius * 2.24)
+        .init(center: center, latitudinalMeters: radius * 1.57, longitudinalMeters: radius * 1.57)
     }
 }
 
@@ -223,7 +220,7 @@ struct FullMapView: View {
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Close")
             }.foregroundStyle(Color.ink).padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6).background(Color.cardHead)
             Rule()
-            StopMap(target: target ?? MapTarget(region: start), listed: model.nearbyRows.map(\.stop)) { model.pick($0) }
+            StopMap(target: target ?? MapTarget(region: start)) { model.pick($0) }
                 .ignoresSafeArea(edges: .bottom)
                 .overlay(alignment: .bottom) { Button("Whole city") { var t = target ?? MapTarget(region: start); t.move(to: Self.city); target = t }.buttonStyle(BoxButton()).padding(.bottom, 12) }
         }

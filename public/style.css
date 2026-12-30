@@ -236,16 +236,14 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); }
 /* Above the dots, so a marker never covers the name. */
 .map-name { position: absolute; z-index: 4; left: .4rem; bottom: .4rem; max-width: calc(100% - .8rem); padding: .2rem .6rem; border-radius: 3px; background: var(--ink); color: #fff; font-size: .83rem; font-weight: 650; pointer-events: none; }
 .map-name.top { top: .4rem; bottom: auto; }
-.dot { position: absolute; width: .7rem; height: .7rem; border: 1.25px solid var(--ink); border-radius: 50%; background: var(--field); opacity: .75; transform: translate(-50%, -50%); pointer-events: none; }
-/* On top of everything, and see-through so the stops under it still show. */
-.dot.chosen { z-index: 3; width: 1.125rem; height: 1.125rem; border: 2px solid var(--ink); background: #ffd400; }
-/* Too crowded to mark until you zoom in. */
-#map-zoom:not(.pick) .listed { display: none; }
+/* The same border as the stops drawn in the map image, which grow with it: --unit is one map unit on screen.
+   Solid, so the circle underneath doesn't show as a second ring. */
+.dot { position: absolute; width: max(1rem, 2.6 * var(--unit, 1px)); aspect-ratio: 1; border: max(.625px, .1875 * var(--unit, 1px)) solid var(--ink); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.dot.place { background: var(--ink); }
+.dot.you { z-index: 2; background: #d6006d; }
+.dot.chosen { z-index: 3; background: #ffd400; }
 /* Under the mouse, but not chosen. */
-.dot.hovered { z-index: 3; width: .9375rem; height: .9375rem; border: 2px solid var(--ink); background: #8fd3ff; opacity: .9; }
-/* See-through colours rather than opacity, which would fade the label too. */
-.dot.you { z-index: 2; width: 1rem; height: 1rem; border: 1.5px solid rgb(255 255 255 / .75); background: rgb(214 0 109 / .75); background-clip: padding-box; box-shadow: 0 0 0 1px rgb(214 0 109 / .75); opacity: 1; }
-.dot.place { width: 1rem; height: 1rem; border: 1.5px solid #fff; background: var(--ink); background-clip: padding-box; box-shadow: 0 0 0 1px var(--ink); }
+.dot.hovered { z-index: 3; width: max(.8rem, 2.3 * var(--unit, 1px)); background: #8fd3ff; }
 .dot b { position: absolute; left: 50%; bottom: calc(100% + .45rem); transform: translateX(-50%); padding: .1rem .5rem; border-radius: 3px; background: #d6006d; color: #fff; font-size: .8rem; line-height: 1.35; }
 
 /* Footer */

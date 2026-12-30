@@ -105,10 +105,10 @@ struct LogicTests {
     }
 
     @Test func tapsPreferListedStops() {
-        let listed = stop("listed"), small = stop("small")
-        #expect(Logic.tappedStop([small], listed: [listed]) { $0.code == "small" ? 2 : 12 }?.code == "listed")
-        #expect(Logic.tappedStop([small], listed: [listed]) { $0.code == "small" ? 20 : 28 }?.code == "small")
-        #expect(Logic.tappedStop([small], listed: []) { _ in 40 } == nil)
+        let stops = [stop("a"), stop("b")]
+        #expect(Logic.tappedStop(stops) { $0.code == "a" ? 12 : 2 }?.code == "b")
+        #expect(Logic.tappedStop(stops) { $0.code == "a" ? 20 : 28 }?.code == "a")
+        #expect(Logic.tappedStop(stops) { _ in 40 } == nil)
     }
 
     @Test func directionsOnlyShareASearchedStart() {

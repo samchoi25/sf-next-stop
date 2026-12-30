@@ -98,13 +98,9 @@ enum Logic {
         }.map(\.element)
     }
 
-    /// The stop meant by a tap on the map. `listed` stops have the big dots, so a tap
-    /// on one of those wins over the small dots crowded around it.
-    static func tappedStop(_ stops: [Stop], listed: [Stop], gap: (Stop) -> Double) -> Stop? {
-        func closest(_ list: [Stop], _ within: Double) -> Stop? {
-            list.map { ($0, gap($0)) }.filter { $0.1 <= within }.min { $0.1 < $1.1 }?.0
-        }
-        return closest(listed, 14) ?? closest(stops, 24) ?? closest(listed, 30)
+    /// The stop meant by a tap on the map: the nearest one within a fingertip.
+    static func tappedStop(_ stops: [Stop], gap: (Stop) -> Double) -> Stop? {
+        stops.map { ($0, gap($0)) }.filter { $0.1 <= 24 }.min { $0.1 < $1.1 }?.0
     }
 
     // MARK: Search

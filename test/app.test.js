@@ -304,11 +304,10 @@ test('favorite lines as cards: whole lines join lines starred at one stop', () =
   assert.deepEqual(show(['line:14', 'far|14|1'], null), ['14 far*'], 'whole lines need a location');
   assert.deepEqual(show(['far|14|1'], me, () => undefined), [], 'waits for times');
 });
-test('map taps: big dots win when touched, small ones when they are nearer', () => {
-  const big = { code: 'big' }, small = { code: 'small' }, tap = (b, s) => tappedStop([big, small], [big], (x) => (x === big ? b : s))?.code;
-  assert.equal(tap(10, 2), 'big');
-  assert.equal(tap(18, 5), 'small');
-  assert.equal(tap(26, 40), 'big');
-  assert.equal(tap(40, 30), undefined);
+test('map taps: the nearest stop within a fingertip', () => {
+  const tap = (...gaps) => tappedStop(gaps, (g) => g);
+  assert.equal(tap(10, 2), 2);
+  assert.equal(tap(30, 18), 18);
+  assert.equal(tap(40, 30), null);
 });
 

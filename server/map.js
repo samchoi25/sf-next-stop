@@ -64,6 +64,7 @@ export function simplify(pts, tol) {
 const n = (v) => String(Math.round(v * 10) / 10);
 const path = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${n(x)} ${n(y)}`).join('');
 
+const R = 0.89; // a stop's circle
 export function drawMap(tt, shapes, streets) {
   const { height, xy } = projection(tt.stops);
   const inside = ([x, y]) => x > -20 && x < WIDTH + 20 && y > -20 && y < height + 20;
@@ -77,12 +78,11 @@ export function drawMap(tt, shapes, streets) {
 
   const width = (r) => [2, 2.6, 4][rank(r)];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}">
-<style>.bg{fill:#f6f5f1}.r{stroke:#dcd9cf}.s{stroke:#15181c}.i{stroke:#fff}path{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<style>.bg{fill:#f6f5f1}.r{stroke:#dcd9cf}path{fill:none;stroke-linecap:round;stroke-linejoin:round}.s{stroke:#15181c;fill:#fff;fill-opacity:.75}</style>
 <rect class="bg" width="100%" height="100%"/>
 <path class="r" stroke-width=".9" d="${roads.map(path).join('')}"/>
 ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${width(l.route)}" d="${path(l.pts)}"/>`).join('\n')}
-<g opacity=".75"><path class="s" stroke-width="2.65" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/>
-<path class="i" stroke-width="1.7" d="${tt.stops.map((s) => `M${xy(s[3], s[2]).map(n).join(' ')}h0`).join('')}"/></g>
+<path class="s" stroke-width=".1875" d="${tt.stops.map((s) => { const [x, y] = xy(s[3], s[2]); return `M${n(x - R)} ${n(y)}a${R} ${R} 0 1 0 ${2 * R} 0a${R} ${R} 0 1 0-${2 * R} 0`; }).join('')}"/>
 </svg>`;
 }
 

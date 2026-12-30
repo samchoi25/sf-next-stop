@@ -10,7 +10,7 @@ const store = {
 let all = [], routes = {}, mapsKey = '', mapFrame = null;
 let origin = null;       // { lat, lon, label } ; label is null for GPS
 let near = [];           // the stops we ask about
-let mapped = [];         // the ones in the list, marked on the map
+let mapped = [];         // the ones in the list
 let board = null;        // last arrivals response
 let clockSkew = 0;       // server clock minus ours
 let error = '';
@@ -333,7 +333,7 @@ function stopRow(s, now, alerts) {
 
 let chosen = null; // the stop last picked, marked in the list and on the map
 
-const MAX_SCALE = 4; // pixels per map unit
+const MAX_SCALE = 12, OPEN_SCALE = 8; // pixels per map unit: the closest you can zoom, and the closest it opens
 /**
  * Makes a box showing the map image zoomable: pinch, wheel, and drag once zoomed.
  * `home` is the furthest out it goes. While moving, the
@@ -348,6 +348,7 @@ function mapViewer(box, { layer, changed }) {
 
   function paint() {
     if (drawn) img.style.transform = `translate(${((drawn.x - view.x) / view.w) * 100}%, ${((drawn.y - view.y) / view.h) * 100}%) scale(${drawn.w / view.w})`;
+    box.style.setProperty('--unit', `${box.clientWidth / view.w}px`); // the dots grow with the map
     for (const { node, p } of over ? [...dots, { node: hoverDot, p: over }] : dots) {
       node.style.left = `${((p.x - view.x) / view.w) * 100}%`;
       node.style.top = `${((p.y - view.y) / view.h) * 100}%`;
@@ -479,7 +480,7 @@ function canPick() { return mapScale() >= PICK_SCALE; }
 /** The stop drawn at a point on the screen, if one is within a fingertip. */
 function stopAt(x, y) {
   const r = $('map-zoom').getBoundingClientRect(), v = mapView.view, scale = mapScale();
-  return tappedStop(all, canPick() ? mapped : [], (s) => {
+  return tappedStop(all, (s) => {
     const p = onMap(mapFrame, s);
     return Math.hypot((p.x - v.x) * scale - (x - r.left), (p.y - v.y) * scale - (y - r.top));
   });
@@ -496,13 +497,14 @@ function nameOnMap() {
   $('map-name').classList.toggle('top', (onMap(mapFrame, stop).y - y) / h > 0.12); // the bottom has a button
 }
 let mapStop = null; // the stop it was opened on
+const CLOSER = 0.7; // opens on the middle of the chosen distance, so stops aren't crowded
 function frameMap(whole = false) {
   const box = $('map-zoom'), scale = Math.min(box.clientWidth / mapFrame.width, box.clientHeight / mapFrame.height);
   const w = box.clientWidth / scale, h = box.clientHeight / scale;
   const city = { x: (mapFrame.width - w) / 2, y: (mapFrame.height - h) / 2, w, h }, center = mapStop ?? origin;
-  return mapView.home(city, (!whole && center && mapCrop(mapFrame, center, Number($('radius').value), box.clientWidth, box.clientHeight, MAX_SCALE)) || city);
+  return mapView.home(city, (!whole && center && mapCrop(mapFrame, center, Number($('radius').value) * CLOSER, box.clientWidth, box.clientHeight, OPEN_SCALE)) || city);
 }
-/** Marks the map: the stops in the list, the chosen one, the place being looked at, and you. */
+/** Marks the map: the chosen stop, the place being looked at, and you. */
 function markMap() {
   const stop = mapped.find((s) => s.code === chosen), dots = [];
   const add = (place, className, tag) => {
@@ -510,7 +512,6 @@ function markMap() {
     if (p.x < 0 || p.y < 0 || p.x > mapFrame.width || p.y > mapFrame.height) return; // out of town
     dots.push({ p, node: el('span', { className: `dot ${className}` }, ...(tag ? [el('b', { textContent: tag })] : [])) });
   };
-  for (const s of mapped) if (s !== stop) add(s, 'listed');
   if (origin && origin.label !== null) add(origin, 'place');
   if (stop) add(stop, 'chosen');
   const you = gps ?? (origin?.label === null ? origin : null);
