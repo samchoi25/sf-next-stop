@@ -5,16 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SF Next Stop: transit departures near you</title>
 <meta name="description" content="The nearest San Francisco bus, streetcar and cable car stops, and what's coming next.">
-<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#12191b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b2528" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/app.webmanifest">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
+  <div class="wrap">
   <div class="title">
-    <h1>SF Next Stop</h1>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="12" width="32" height="36" rx="5"/><rect x="21" y="18" width="22" height="13" rx="2" fill="currentColor" stroke="none"/><circle cx="23" cy="40" r="3" fill="currentColor" stroke="none"/><circle cx="41" cy="40" r="3" fill="currentColor" stroke="none"/><path d="M20 52v4M44 52v4"/></svg></span>
+      <div>
+        <p class="kicker">San Francisco</p>
+        <h1>SF Next Stop</h1>
+      </div>
+    </div>
+    <p id="clock"></p>
     <button id="map-show" type="button" hidden>Map</button>
   </div>
   <nav aria-label="Browse">
@@ -23,17 +31,23 @@
     <a href="#lines" id="tab-lines">Lines</a>
     <a href="#alerts" id="tab-alerts">Alerts</a>
   </nav>
+  </div>
 </header>
 
-<div id="nearby">
+<div id="nearby" class="wrap">
+<section id="board" aria-labelledby="board-title">
+  <div class="board-head"><h2 id="board-title">Arrival board</h2><a href="#favorites" id="board-all">All favorites</a></div>
+  <p id="board-note"></p>
+  <ul id="board-cards"></ul>
+</section>
 <div class="start">
   <div class="find">
-    <button id="locate" type="button">Use my location</button>
     <form id="search" role="search">
       <label class="sr" for="q">Search for an address, intersection or stop</label>
-      <input id="q" type="search" placeholder="Or an address or corner" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="matches" aria-autocomplete="list">
+      <input id="q" type="search" placeholder="Address or intersection" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="matches" aria-autocomplete="list">
       <ul id="matches" role="listbox" aria-label="Suggestions" hidden></ul>
     </form>
+    <button id="locate" type="button">Use my location</button>
   </div>
 </div>
 
@@ -42,9 +56,10 @@
     <legend class="sr">Sort stops by</legend>
     <label><input type="radio" name="sort" value="distance" checked><span>Distance</span></label>
     <label><input type="radio" name="sort" value="soonest"><span>Soonest</span></label>
-    <label><input type="radio" name="sort" value="name"><span>Name</span></label>
     <label><input type="radio" name="sort" value="line"><span>Line</span></label>
   </fieldset>
+  <div class="view-options">
+  <button id="area-toggle" type="button" aria-expanded="true" aria-controls="area" hidden>Hide map</button>
   <label class="radius"><span class="sr">Show stops within</span>
     <select id="radius">
       <option value="400">¼ mile</option>
@@ -52,13 +67,13 @@
       <option value="1600">1 mile</option>
     </select>
   </label>
+  </div>
   <div id="area" hidden>
     <div id="area-map" class="map-view">
       <img alt="">
       <div id="area-dots"></div>
       <p id="area-name" class="map-name" hidden></p>
     </div>
-    <button id="area-toggle" type="button" aria-expanded="true">Hide map</button>
   </div>
 </div>
 
@@ -70,7 +85,7 @@
 </main>
 </div>
 
-<section id="favorites" aria-label="Favorites" hidden>
+<section id="favorites" class="wrap" aria-label="Favorites" hidden>
   <p id="fav-status" class="note" role="status"></p>
   <div id="fav-alerts"></div>
   <h2 id="fav-lines-title">Lines</h2>
@@ -79,10 +94,10 @@
   <h2 id="fav-stops-title">Stops</h2>
   <ol id="fav-stops"></ol>
 </section>
-<section id="lines" aria-label="Lines" hidden></section>
-<section id="alerts" aria-label="Service alerts" hidden></section>
+<section id="lines" class="wrap" aria-label="Lines" hidden></section>
+<section id="alerts" class="wrap" aria-label="Service alerts" hidden></section>
 
-<footer>
+<footer class="wrap">
   <p>Your exact location isn't sent to us. Our server only sees which stops you're looking at. What you type in the search box goes to our server to find matches and isn't stored. Opening directions shares your starting point with the maps service.</p>
   <details>
     <summary>About the data</summary>

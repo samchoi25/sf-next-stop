@@ -31,11 +31,9 @@ export const upcoming = (lines, now) => (lines ?? [])
 
 export function sortStops(stops, by) {
   const soonest = (s) => s.lines[0]?.times[0].t ?? Infinity;
-  const name = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true });
   const cmp = {
     distance: (a, b) => a.dist - b.dist,
     soonest: (a, b) => (soonest(a) === soonest(b) ? a.dist - b.dist : soonest(a) - soonest(b)),
-    name: (a, b) => name(a, b) || a.dist - b.dist,
   }[by];
   return [...stops].sort(cmp);
 }
@@ -215,4 +213,29 @@ export function favoriteLines(favorites, stops, origin, linesAt) {
     }
     return [{ ...close[0], lines: [], idle: [{ route, dir }] }];
   }));
+}
+
+/**
+ * The arrival board: the first few starred buses, one card each, in the order they
+ * were starred. A whole line has both directions at your closest stops, and takes in
+ * any stops where it's starred alone. `rows` is null while it's still loading, or
+ * when there's no location to find the closest stops from.
+ */
+export function boardCards(favorites, stops, origin, linesAt, max = 4) {
+  const whole = new Set(starredLines(favorites)), cards = new Map();
+  for (const key of favorites) {
+    if (key.startsWith('line:')) { cards.set(key.slice(5), []); continue; }
+    const [code, route, dir] = key.split('|'), stop = route && stops.find((s) => s.code === code);
+    if (!stop) continue; // a whole stop isn't one bus
+    if (!cards.has(route)) cards.set(route, []);
+    if (!whole.has(route)) cards.get(route).push({ stop, dir: Number(dir) });
+  }
+  return [...cards].slice(0, max).map(([route, spots]) => {
+    if (whole.has(route)) {
+      const rows = origin ? favoriteLines([wholeLine(route)], stops, origin, linesAt) : [];
+      return { route, whole: true, rows: rows.length ? rows.map((s) => ({ stop: s, dir: (s.lines[0] ?? s.idle[0]).dir, line: s.lines[0] ?? null })) : null };
+    }
+    if (!spots.every((x) => linesAt(x.stop.code))) return { route, whole: false, rows: null };
+    return { route, whole: false, rows: spots.slice(0, 2).map((x) => ({ ...x, line: linesAt(x.stop.code).find((l) => l.route === route && l.dir === x.dir) ?? null })) };
+  });
 }

@@ -1,4 +1,4 @@
-import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops } from './logic.js';
+import { metres, distanceText, walkMinutes, nearby, upcoming, sortStops, searchStops, walkingUrls, mergeMatches, lineName, groupLines, onMap, mapCrop, zoomView, tappedStop, closestStops, closestByLine, stopsForLines, lineKey, favoriteStops, wholeLine, favoriteLines, favoriteLineStops, boardCards } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 30_000;
@@ -43,7 +43,7 @@ async function setOrigin(next) {
     return render();
   }
   pickStops();
-  if (view() === 'favorites') refreshFavorites(); // the closest stops may have changed
+  if (view() === 'favorites' || view() === 'nearby') refreshFavorites(); // the closest stops may have changed
 }
 
 let pinned = null; // a stop tapped on the map, listed even past the usual number
@@ -79,6 +79,7 @@ async function fetchBoard(codes) {
 
 async function refresh() {
   if (location.hash) return refreshTab();
+  refreshFavorites(); // for the arrival board
   if (!near.length) return;
   const mine = ++request;
   try {
@@ -95,7 +96,7 @@ async function refresh() {
       ? "Couldn't refresh. These times may be out of date. Trying again shortly."
       : "Couldn't load departures. Trying again shortly.";
   }
-  render();
+  renderView();
   if (awaited && awaited === chosen && board?.stops[awaited]) { awaited = null; reveal(all.find((s) => s.code === chosen)); }
 }
 
@@ -180,7 +181,7 @@ const readFavorites = () => {
   try { return new Set(JSON.parse(store.get('favorites') ?? '[]').filter((k) => typeof k === 'string')); } catch { return new Set(); }
 };
 let favorites = readFavorites();
-addEventListener('storage', (e) => { if (e.key === 'favorites') { favorites = readFavorites(); renderView(); } }); // changed in another tab
+addEventListener('storage', (e) => { if (e.key === 'favorites') { favorites = readFavorites(); renderView(); refresh(); } }); // changed in another tab
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.6l6.5-.9z"/></svg>';
 function starButton(key, what) {
@@ -189,6 +190,7 @@ function starButton(key, what) {
     if (!favorites.delete(key)) favorites.add(key);
     store.set('favorites', JSON.stringify([...favorites]));
     renderView();
+    if (view() === 'nearby') refreshFavorites();
   } });
   b.setAttribute('aria-pressed', String(favorites.has(key)));
   b.setAttribute('aria-label', `Favorite ${what}`);
@@ -287,6 +289,7 @@ function stopRow(s, now, alerts) {
 // the list marked. `chosen` was tapped and stays; `pointed` follows the mouse.
 let chosen = null, pointed = null;
 
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
 const MAX_SCALE = 4; // pixels per map unit
 /**
  * Makes a box showing the map image zoomable: pinch, wheel, and drag once zoomed.
@@ -312,7 +315,7 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     next.alt = img.alt;
     next.draggable = false;
     // An SVG view draws only this part, so phones never hold the whole city zoomed in.
-    next.src = `/map.svg#svgView(viewBox(${n(v.x)},${n(v.y)},${n(v.w)},${n(v.h)}))`;
+    next.src = `/map${darkMode.matches ? '-dark' : ''}.svg#svgView(viewBox(${n(v.x)},${n(v.y)},${n(v.w)},${n(v.h)}))`;
     await next.decode();
     if (mine !== job) return;
     img.replaceWith(next);
@@ -390,6 +393,8 @@ function mapViewer(box, { layer, always = false, changed = () => {} }) {
     moved = 0;
   }, true);
 
+  darkMode.addEventListener('change', () => { if (view) draw().catch(() => {}); });
+
   return {
     get view() { return view; },
     zoom, pan, zoomed,
@@ -415,6 +420,7 @@ const areaKeyNow = () => [origin.label, $('radius').value, $('area-map').clientW
 function drawArea() {
   const box = $('area-map'), shut = store.get('map') === 'hidden';
   $('area').hidden = !mapFrame || !origin || !mapCrop(mapFrame, origin, 400, 100, 100);
+  $('area-toggle').hidden = $('area').hidden;
   $('area').classList.toggle('shut', shut);
   $('area-toggle').textContent = shut ? 'Show map' : 'Hide map';
   $('area-toggle').setAttribute('aria-expanded', String(!shut));
@@ -659,9 +665,44 @@ function fillStops(box, list, now, alerts = []) {
   [...(row?.querySelectorAll('[data-focus]') ?? [])].find((n) => n.dataset.focus === heldKey)?.focus({ preventScroll: true });
 }
 
+/** The first four starred buses, each a way into Favorites. */
+function renderBoard() {
+  const now = Date.now() + clockSkew;
+  const cards = all.length ? boardCards(favorites, all, origin, (c) => favBoard?.stops[c] && upcoming(favBoard.stops[c], now)) : [];
+  $('board-all').hidden = !favorites.size;
+  const note = !cards.length ? (all.length ? 'Star a line, here or under Lines, to see its next buses in this spot.' : '')
+    : cards.some((c) => c.whole) && !origin ? 'Share your location to see your lines at the closest stops.'
+    : favError;
+  if ($('board-note').textContent !== note) $('board-note').textContent = note;
+  const held = document.activeElement?.closest('#board-cards a')?.dataset.route;
+  $('board-cards').replaceChildren(...cards.map(({ route, whole, rows }) => {
+    const r = routeOf(route);
+    const a = el('a', { href: '#favorites' }, el('div', { className: 'card-head' }, routeBadge(r), el('span', { textContent: lineName(r.long) })));
+    a.dataset.route = route;
+    if (!rows) a.append(el('p', { className: 'card-row' }, el('small', { textContent: whole && !origin ? 'Needs your location' : favError ? 'No times yet' : 'Loading…' })));
+    for (const { stop, dir, line } of rows ?? []) {
+      const first = line?.times[0], m = first && Math.max(0, Math.floor((first.t - now) / 60_000));
+      const next = el('span', { className: `next${first ? first.live ? ' is-live' : '' : ' none'}` }, !first ? 'None soon' : m === 0 ? 'Now' : String(m));
+      if (m) next.append(el('i', { textContent: ' min' }));
+      a.append(el('p', { className: 'card-row' }, el('small', { textContent: `${directionOf({ dir })}${first ? first.live ? ', live' : ', scheduled' : ''}` }), next, el('small', { textContent: stop.name })));
+    }
+    return el('li', {}, a);
+  }));
+  if (held) $('board-cards').querySelector(`[data-route="${held}"]`)?.focus({ preventScroll: true });
+}
+
+/** The time in the header, saying "Live" only while the page's times are. */
+function showClock() {
+  const shown = view() === 'favorites' ? !favError && favBoard?.live : view() === 'nearby' && !error && board?.live;
+  const live = Boolean(shown), time = new Date(Date.now() + clockSkew).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+  $('clock').classList.toggle('is-live', live);
+  $('clock').textContent = `${live ? 'Live · ' : ''}${time}`;
+}
+
 function render() {
+  renderBoard();
   $('controls').hidden = !origin;
-  $('q').placeholder = origin?.label ?? 'Or an address or corner'; // the place being shown, if not where you are
+  $('q').placeholder = origin?.label ?? 'Address or intersection'; // the place being shown, if not where you are
   const now = Date.now() + clockSkew;
   const by = sortedBy();
   const rows = near.map((s) => ({
@@ -941,6 +982,7 @@ let favBoard = null, favError = '', favRequest = 0;
 const hasLineFavorites = () => [...favorites].some((k) => k.startsWith('line:'));
 
 async function refreshFavorites() {
+  if (!favorites.size && view() === 'nearby') return;
   const mine = ++favRequest;
   try {
     await loaded;
@@ -953,12 +995,12 @@ async function refreshFavorites() {
     clockSkew = data.now - Date.now();
     for (const row of expanded.values()) row.stale = true;
     favError = '';
-    if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && view() === 'favorites') refreshFavorites(); }, 5000);
+    if (favBoard.livePending) setTimeout(() => { if (mine === favRequest && (view() === 'favorites' || view() === 'nearby')) refreshFavorites(); }, 5000);
   } catch {
     if (mine !== favRequest) return;
     favError = favBoard ? "Couldn't refresh. These times may be out of date. Trying again shortly." : "Couldn't load your favorites. Trying again shortly.";
   }
-  renderFavorites();
+  if (view() === 'favorites' || view() === 'nearby') renderView();
 }
 
 function renderFavorites() {
@@ -991,10 +1033,11 @@ const VIEWS = {
   lines: [renderLines, refreshLines], alerts: [renderAlerts, refreshAlerts],
 };
 const view = () => ({ '': 'nearby', '#favorites': 'favorites', '#alerts': 'alerts' })[location.hash] ?? 'lines';
-const renderView = () => VIEWS[view()][0]();
+const renderView = () => { VIEWS[view()][0](); showClock(); };
 const refreshTab = () => VIEWS[view()][1]();
 
 let asked = false;
+loaded.then(() => { if (view() === 'nearby') { renderView(); refreshFavorites(); } }, () => {}); // the board needn't wait for a location
 function showView() {
   for (const name of Object.keys(VIEWS)) {
     const on = name === view();
@@ -1023,6 +1066,7 @@ $('tab-nearby').addEventListener('click', (e) => { e.preventDefault(); if (locat
 
 setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
 setInterval(() => { if (document.hidden || Date.now() - lastScroll < 1500) return; if (location.hash || board) renderView(); /* don't cut off a swipe */ }, 10_000);
+setInterval(showClock, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 showView();

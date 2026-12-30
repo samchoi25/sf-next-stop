@@ -1,7 +1,7 @@
 # SF Next Stop
 
 Shows the San Francisco transit stops nearest you and what's coming, sorted by
-distance, soonest departure or stop name. Plain Node (20+), no dependencies.
+distance, soonest departure or line. Plain Node (20+), no dependencies.
 
     npm start        # http://localhost:8080
     npm test

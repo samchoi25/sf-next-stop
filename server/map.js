@@ -86,6 +86,12 @@ ${lines.map((l) => `<path stroke="#${tt.routes[l.route].color}" stroke-width="${
 </svg>`;
 }
 
+/**
+ * The map in one theme. An image left to choose for itself can differ from the page,
+ * and from the image it replaces as someone zooms, so the page asks for the one it wants.
+ */
+export const themed = (svg, dark) => svg.replace(/@media\(prefers-color-scheme:dark\)\{((?:[^{}]*\{[^{}]*\})*)\}/, dark ? '$1' : '');
+
 export async function buildMap(zip, tt) {
   const [streets, shapes] = await Promise.all([downloadStreets(), routeShapes(zip)]);
   return { svg: drawMap(tt, shapes, streets), frame: projection(tt.stops).frame };
